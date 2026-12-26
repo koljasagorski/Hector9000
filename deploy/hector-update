@@ -208,7 +208,8 @@ main() {
     # from here on nobody can order a drink; whatever happens, the UI comes back at the end
     trap 'systemctl start hector-kiosk || true' EXIT
     systemctl stop hector-kiosk || true
-    if busy "-${SAMPLE}s"; then later "Hector is busy"; fi
+    # again the full 3 minutes: a pour writes to the log only at its start and end, and live progress not at all
+    if busy "-3min"; then later "Hector is busy"; fi
 
     # ---- install
     local ok=1 missing="" u
