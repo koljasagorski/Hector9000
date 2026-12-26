@@ -15,6 +15,7 @@
 #
 
 import json
+import math
 import time
 
 PREFIX = "Hector9000/"
@@ -81,6 +82,17 @@ def doom_event(seconds, now=None):
     })
 
 
+def _storable(obj):
+    """Text that survives UTF-8 and only finite numbers (JSON knows 1e999 and NaN)."""
+    def clean(v):
+        if isinstance(v, str):
+            return v.encode("utf-8", "replace").decode("utf-8")
+        if isinstance(v, float) and not math.isfinite(v):
+            return None
+        return [clean(i) for i in v] if isinstance(v, list) else v
+    return {clean(k): clean(v) for k, v in obj.items()}
+
+
 def parse(payload):
     """Decode an event payload; returns a dict or None for anything else."""
     try:
@@ -88,7 +100,8 @@ def parse(payload):
             payload = payload.decode("utf-8", "replace")
         if len(payload) > 4096:
             return None
-        data = json.loads(payload)
+        # "\\ud800" is valid JSON but cannot be stored or sent as UTF-8 again
+        data = json.loads(payload, object_hook=_storable)
     except (ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None

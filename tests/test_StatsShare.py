@@ -178,3 +178,15 @@ def test_stats_db_is_complete_after_a_checkpoint(tmp_path):
     copy = StatsStore(str(tmp_path / "copy.db"))
     assert copy.recent_doses()[0]["drink"] == "Gin & Tonic"
     copy.close()
+
+
+def test_a_broken_message_cannot_block_the_upload(cloud, store):
+    rec = StatsRecorder(store)
+    rec.handle("Hector9000/event/dose", r'{"drink_id": 3, "drink": "A\ud800", "cup_ml": 400, "ingredients": '
+                                        r'[{"code": "g\udfff", "name": "\ud800", "ml": 40}]}', T0)
+    rec.handle("Hector9000/event/dose_done", '{"status": "ok", "duration_s": 1e999, "failed": [NaN]}', T0 + 9)
+    drink(store, T0 + 20)
+    s, _, lines = make(cloud, store)
+    assert s.step(), lines
+    first, second = table(cloud.files["getraenke.csv"])
+    assert first["Status"] == "fertig" and first["Dauer_s"] == "9" and second["Getränk"] == "Gin & Tonic"

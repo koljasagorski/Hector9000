@@ -47,7 +47,7 @@ def _csv(header, rows):
     writer.writerow(header)
     for row in rows:
         writer.writerow(["'" + v if isinstance(v, str) and v[:1] in tuple("=+-@") else v for v in row])
-    return out.getvalue().encode("utf-8-sig")
+    return out.getvalue().encode("utf-8-sig", "replace")
 
 
 def _md(text):
@@ -91,7 +91,7 @@ def summary(doses, now):
         lines += ["", "## Zuletzt", "", "| Zeit | Getränk | Menge | Status |", "|---|---|---|---|"]
         lines += ["| %s | %s | %d ml | %s |" % (_local(d["ts"]), _md(d["drink"]), d["volume_ml"],
                                                 STATUS.get(d["status"], d["status"])) for d in doses[:-16:-1]]
-    return ("\n".join(lines) + "\n").encode("utf-8")
+    return ("\n".join(lines) + "\n").encode("utf-8", "replace")
 
 
 class StatsShare:
@@ -136,7 +136,7 @@ class StatsShare:
         for name, data in (
                 ("getraenke.csv", drinks_csv(doses)),
                 ("zutaten.csv", ingredients_csv(self.store.export_rows("ingredient_use"))),
-                ("statistik.json", json.dumps(self.stats(), ensure_ascii=False, indent=1).encode("utf-8")),
+                ("statistik.json", json.dumps(self.stats(), ensure_ascii=False, indent=1).encode("utf-8", "replace")),
                 ("Readme.md", summary(doses, now))):
             self._request("PUT", name, data)
 

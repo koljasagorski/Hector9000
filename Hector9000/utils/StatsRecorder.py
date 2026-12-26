@@ -206,7 +206,7 @@ class StatsRecorder:
         if status not in ("ok", "partial", "failed"):
             return
         failed = [str(f)[:50] for f in (data.get("failed") or [])][:20]
-        duration = float(data.get("duration_s") or 0) or None
+        duration = min(max(float(data.get("duration_s") or 0), 0.0), 86400.0) or None
         self.store.finish_dose(s["id"], self._happened(data, now), status, duration, failed)
         self.session = None
         self._set_live("idle")
