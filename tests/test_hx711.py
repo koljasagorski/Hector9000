@@ -80,3 +80,13 @@ def test_a_scale_without_power_is_an_error_and_not_zero_grams(hx711, monkeypatch
 @pytest.mark.parametrize("value", [0, 1, 0x7FFFFF, 0x800000, 0xFFFFFF])
 def test_every_value_of_a_living_scale_is_accepted(hx711, monkeypatch, value):
     assert isinstance(on_chip(hx711, monkeypatch, Chip(value)).read_long(), int)
+
+
+@pytest.mark.parametrize("times", [3, 5, 15])
+@pytest.mark.parametrize("wrong", [0, 2 ** 24 - 1])
+def test_one_wrong_reading_does_not_move_the_weight(hx711, monkeypatch, times, wrong):
+    hx = hx711.HX711.__new__(hx711.HX711)
+    values = [6000000] * times
+    values[1] = wrong
+    monkeypatch.setattr(hx, "read_long", iter(values).__next__, raising=False)
+    assert hx.read_average(times) == 6000000

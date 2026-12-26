@@ -151,11 +151,9 @@ class HX711:
         return (self.lastVal)
 
     def read_average(self, times=3):
-        values = (0)
-        for i in range(times):
-            values += self.read_long()
-
-        return values / times
+        # The median, not the mean: about 1 of 100 readings on the real machine is off by up to 1 kg (a bit
+        # read wrong, or the clock pulse was too long). A mean carries that into the tare and the dose.
+        return float(numpy.median([self.read_long() for _ in range(times)]))
 
     def get_value(self, times=3):
         return self.read_average(times) - self.OFFSET

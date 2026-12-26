@@ -181,7 +181,7 @@ nur im Container (`debian:bookworm`, arm64), als System des Images im Container 
   demselben Zeitstempel (`time.monotonic()`, "Ventil,Zeit"): Der Server überspringt alles, was vor dem letzten Abbruch bestellt wurde. Knopf dafür: „Stopp“
   in den Einstellungen. Er schickt zusätzlich `closeAllValves`, denn „Alle Ventile öffnen“ schaltet keine Pumpe ein und wird vom Abbruch nicht beendet.
 * **Ohne lebende Waage wird nicht ausgeschenkt.** Fehlt dem HX711 Strom oder Kabel, liegt DOUT dauerhaft auf 0 und jede Messung sähe wie exakt 0 g aus
-  (so am 2026-12-26 auf Hector gefunden: Pin 31, zwölf Messungen nur Nullen). `conf/hx711.py` erkennt das und wirft `ScaleError`, bevor Pumpe oder Ventil
+  (so sah es am 2026-12-26 auf Hector aus, dort waren aber nur Takt und Daten vertauscht, siehe Abschnitt 7). `conf/hx711.py` erkennt das und wirft `ScaleError`, bevor Pumpe oder Ventil
   angehen; das Getränk endet als `failed`. Prüfen ohne Flüssigkeit: `mosquitto_pub -t Hector9000/Hardware/scale_readout -m true`, die Antwort muss rauschen.
 * **Jede Dosierung endet mit Pumpe aus und Ventil zu**, auch bei einem Fehler. Ergebnis (`HectorAPI.dose_result`): `ok`, `timeout`, `aborted`, `arm`, `error`
   (Waage, Ventil), `offline` (Dienst antwortet nicht). Bei `error` und `offline` endet das Getränk mit `failed`, sonst kommt die nächste Zutat.
@@ -264,8 +264,9 @@ das `pkill -f` des Kiosk-Skripts den Test selbst.
    Ton ist aus (`-nosound`; `?sound` schaltet ihn ein). Kosmetik: FRAGS statt ARMS in der Statusleiste und kurz
    „Player 4 left the game“.
 3. **Lauf 2 auswerten, Lauf 3 ausführen** (siehe Abschnitt 4).
-4. **Waage auf Hector tot (2026-12-26):** HX711-Daten (Pin 31) liegt dauerhaft auf 0, Takt ist Pin 29. Jede Bestellung endet mit `failed`, es fließt nichts.
-   Strom und Kabel prüfen. Danach erster Ausschank und Abbruch mit Wasser, beides wurde an der echten Maschine noch nie geprüft.
+4. **Waage auf Hector (2026-12-26, gelöst):** Takt und Daten sind an dieser Maschine andersherum verdrahtet als im Standard (Takt Pin 31, Daten Pin 29).
+   Das steht in `/etc/hector9000/config.json` (`"hx711": {"CLK": 31, "DAT": 29}`), nicht im Code. Mit den Standard-Pins sieht die Waage wie tot aus.
+   Etwa 1 % der Einzelmessungen ist gestört, deshalb nimmt `read_average` den Median. Offen: Eichung (`ref`) mit bekanntem Gewicht prüfen, erster Ausschank und Abbruch.
    Der Pi meldete außerdem mehrfach Unterspannung (`throttled=0x50000`): Netzteil prüfen.
    `/etc/systemd/system/hector-kiosk.service.d/zz-debug.conf` (Chromium-Debug-Port 9222, nur lokal) stammt nicht aus dem Repository.
    Der alte Workflow „Hector9000Test" ist auf `master` rot (`setup.py develop` ohne setuptools auf Python 3.13); maßgeblich ist „CI".
