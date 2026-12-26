@@ -208,8 +208,8 @@ def test_the_bell_rings_now_and_then_while_nobody_is_there():
     e = engine(idle_after=0, party_after=30, bell_seconds=[300, 900], bell_hours=2)
     times = rings(e, 0, 5 * 3600)
     gaps = [b - a for a, b in zip([30] + times, times)]
-    assert 8 <= len(times) <= 24 and times[-1] <= 2 * 3600
-    assert all(5 * 60 <= g <= 15 * 60 + 10 for g in gaps) and len(set(gaps)) > 3
+    assert 8 <= len(times) <= 40 and times[-1] <= 2 * 3600
+    assert all(g <= 10 or 5 * 60 <= g <= 15 * 60 + 10 for g in gaps) and len(set(gaps)) > 3
     e.handle("Hector9000/LEDStrip/activity", "1", 5 * 3600)      # somebody is back
     assert rings(e, 5 * 3600, 6 * 3600)
 
@@ -237,12 +237,29 @@ def test_every_party_effect_gives_valid_colours_and_moves():
         assert max(max(c) for i in range(150) for c in fx(1000 + i / 30, 45, palette)) > 150, name
 
 
-def test_the_shipped_bell_rings_every_30_to_240_seconds():
+def test_the_party_never_looks_the_same_for_long():
+    e = la.LEDEngine(count=45, base=15, rng=random.Random(3), idle_after=0, party_after=30)
+    shows, changes = [], []
+    for i in range(20 * 1800):
+        now = 31 + i / 20
+        e.frame(now)
+        show = (e._party_fx, e._party_top, e._party_speed, e._party_mirrored, tuple(e._party_palette))
+        if not shows or shows[-1] != show:
+            shows.append(show)
+            changes.append(now)
+    assert len(set(shows)) == len(shows) > 120
+    assert max(b - a for a, b in zip(changes, changes[1:])) <= 14.1
+    assert {s[0] for s in shows} == set(la.PARTY_EFFECTS) and any(s[1] for s in shows)
+
+
+def test_the_shipped_bell_rings_every_30_to_240_seconds_and_sometimes_twice():
     from Hector9000.conf.HectorConfig import config
     cfg = config["ws2812"]
     assert cfg["bell_seconds"] == [30, 240]
     e = engine(idle_after=0, party_after=30, bell_seconds=cfg["bell_seconds"], bell_hours=cfg["bell_hours"])
     e.activity(0)
-    times = rings(e, 0, 3600)
+    times = rings(e, 0, 7200, 1)
     gaps = [b - a for a, b in zip(times, times[1:])]
-    assert len(gaps) > 10 and min(gaps) >= 29 and max(gaps) <= 242 and len(set(gaps)) > 5
+    twice, normal = [g for g in gaps if g <= 9], [g for g in gaps if g > 9]
+    assert len(twice) >= 5 and min(twice) >= 1
+    assert len(set(normal)) > 15 and min(normal) >= 29 and max(normal) <= 242

@@ -13,6 +13,7 @@
 #   column_reversed is set).
 #
 
+import colorsys
 import json
 import math
 import random
@@ -206,6 +207,9 @@ PARTY_EFFECTS = {
     "rocket": fx_rocket,
 }
 
+# these flicker, so the party never plays them faster than they are (see fx_flash)
+FULL_SPEED = ("flash", "sparkle", "fire")
+
 # without any blinking or flicker: colours only drift
 CALM_EFFECTS = {
     "wave": lambda t, n, p: fx_wave(t, n, p, speed=0.05),
@@ -240,6 +244,9 @@ class LEDEngine:
         self._random_palette = self.palette
         self._party_until = -1.0
         self._party_fx = "wave"
+        self._party_top = None     # another effect for the column, None = one for all pixels
+        self._party_speed = 1.0
+        self._party_mirrored = False
         self._party_palette = self.palette
 
     # ------------------------------------------------------------ input --
@@ -363,9 +370,12 @@ class LEDEngine:
             return False
         due = self._bell_at is not None and now >= self._bell_at
         if due or self._bell_at is None:
-            self._bell_at = now + self.rng.uniform(self.bell_seconds[0], self.bell_seconds[-1])
+            # now and then it rings again right away
+            again = due and self.rng.random() < 0.3
+            self._bell_at = now + (self.rng.uniform(2.0, 8.0) if again else
+                                   self.rng.uniform(self.bell_seconds[0], self.bell_seconds[-1]))
         if due:
-            self._party_fx, self._party_until = "flash", now + 4.0
+            self._party_fx, self._party_top, self._party_until = "flash", None, now + 4.0
         return due
 
     def _party_frame(self, now):
@@ -373,10 +383,29 @@ class LEDEngine:
         if now >= self._party_until or self._party_fx not in effects:
             others = [fx for fx in sorted(effects) if fx != self._party_fx]
             self._party_fx = self.rng.choice(others)
-            keys = PARTY if self.rng.random() < 0.5 else self.rng.sample(PARTY, 3)
-            self._party_palette = [hex_to_rgb(c) for c in keys]
-            self._party_until = now + self.rng.uniform(8.0, 15.0)
-        return effects[self._party_fx](now, self.count, self._party_palette)
+            self._party_top = self.rng.choice(others) if not self.calm and self.rng.random() < 0.35 else None
+            self._party_speed = 1.0 if self.calm else self.rng.uniform(0.5, 1.4)
+            self._party_mirrored = self.rng.random() < 0.5
+            self._party_palette = self._random_colours()
+            self._party_until = now + self.rng.uniform(3.0, 14.0)
+
+        def play(fx, n):
+            speed = min(self._party_speed, 1.0) if fx in FULL_SPEED else self._party_speed
+            frame = effects[fx](now * speed, n, self._party_palette)
+            return frame[::-1] if self._party_mirrored and fx not in ("fire", "rocket") else frame
+
+        if self._party_top in effects and 0 < self.base < self.count:
+            return play(self._party_fx, self.base) + play(self._party_top, self.count - self.base)
+        return play(self._party_fx, self.count)
+
+    def _random_colours(self):
+        kind = self.rng.random()
+        if kind < 0.35:
+            return [hex_to_rgb(c) for c in PARTY]
+        if kind < 0.65:
+            return [hex_to_rgb(c) for c in self.rng.sample(PARTY, self.rng.randint(2, 4))]
+        return [tuple(int(255 * v) for v in colorsys.hsv_to_rgb(self.rng.random(), self.rng.uniform(0.75, 1.0), 1.0))
+                for _ in range(self.rng.randint(2, 5))]
 
     def _column(self):
         idx = list(range(self.base, self.count))
