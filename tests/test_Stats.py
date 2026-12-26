@@ -1,9 +1,11 @@
 import json
+import sqlite3
 from datetime import datetime, timezone
 
 import pytest
 
 from Hector9000.utils import Events
+from Hector9000.utils import StatsInsights as Insights
 from Hector9000.utils.StatsRecorder import StatsRecorder, STALE_DOSE_S
 from Hector9000.utils.StatsStore import StatsStore, abv_for
 
@@ -189,7 +191,7 @@ def test_public_stats_aggregate(store):
     t = s["totals"]
     assert (t["served"], t["ok"], t["partial"], t["failed"]) == (5, 4, 1, 1)
     assert t["volume_ml"] == 1350 and t["alcoholic"] == 2 and t["non_alcoholic"] == 3
-    assert [d["name"] for d in s["by_drink"]][:2] == ["Mate", "Moscow Mule"]
+    assert [d["name"] for d in s["by_drink"]][:2] == ["Mate", "Kiew Mule"]
     assert s["by_drink"][0]["count"] == 3 and s["by_drink"][0]["share"] == 60.0
     assert s["by_hour_of_day"][20] == 4 and s["by_hour_of_day"][21] == 1
     assert s["recent"]["today"] == 1 and s["recent"]["yesterday"] == 4
@@ -326,3 +328,447 @@ def test_mqtt_exposure_is_part_of_the_overview_and_checked_rarely(tmp_path):
         assert len(calls) == 2
     finally:
         SS.SystemHealth.mqtt_exposure = orig
+
+
+# ------------------------------------------------ single pours (Hector9000/event/step) --
+def step(rec, now, phase, no=0, result="ok", drink_id=4, **more):
+    data = {"phase": phase, "drink_id": drink_id, "drink": "Screwdriver", "step": no, "steps": 2, "ts": now}
+    if no:
+        p = PLAN[no - 1]
+        data.update(code=p["code"], name=p["name"], valve=no + 3, ml=p["ml"])
+    if phase == "poured":
+        data.update(poured_ml=p["ml"], duration_s=5.0, first_s=0.8, result=result)
+    data.update(more)
+    rec.handle("Hector9000/event/step", json.dumps(data), now)
+
+
+def used(store):
+    return {r["code"]: r["ml"] for r in store.export_rows("ingredient_use")}
+
+
+def test_the_measured_amounts_are_booked(rec, store):
+    start(rec, 1000)
+    step(rec, 1001, "arm_out")
+    step(rec, 1003, "pour", 1)
+    assert rec.live["step"] == {"phase": "pour", "step": 1, "steps": 2, "name": "Vodka", "ml": 60}
+    step(rec, 1008, "poured", 1, poured_ml=57)
+    first, = store.export_rows("pours")                  # already stored, the drink is still running
+    assert (first["code"], first["valve"], first["target_ml"], first["ml"], first["alcohol"], first["result"]) == (
+        "vodka", 4, 60, 57, 1, "ok")
+    step(rec, 1009, "pour", 2)
+    step(rec, 1015, "poured", 2, poured_ml=124)
+    step(rec, 1016, "arm_in")
+    step(rec, 1017, "end", status="ok")
+    done(rec, 1017)
+    row, = store.recent_doses()
+    assert row["status"] == "ok" and row["volume_ml"] == 181 and row["first_pour_s"] == 3.0
+    assert used(store) == {"vodka": 57, "oj": 124} and rec.live["step"] is None
+
+
+def test_an_aborted_drink_ends_at_once_and_books_what_ran(rec, store, errors):
+    start(rec, 1000)
+    step(rec, 1003, "pour", 1)
+    step(rec, 1008, "poured", 1)
+    step(rec, 1009, "pour", 2)
+    step(rec, 1011, "poured", 2, result="aborted", poured_ml=31)
+    step(rec, 1011, "aborted")
+    step(rec, 1012, "arm_in")
+    step(rec, 1013, "end", status="aborted")
+    rec.handle(Events.TOPIC_DOSE_DONE, json.dumps({"drink_id": 4, "status": "aborted", "duration_s": 13, "ts": 1013}), 1013)
+    row, = store.recent_doses()
+    assert (row["status"], row["volume_ml"], row["abort_code"], row["abort_s"]) == ("aborted", 91, "oj", 11.0)
+    assert used(store) == {"vodka": 60, "oj": 31} and rec.session is None
+    rec.tick(1013 + STALE_DOSE_S + 1)
+    assert errors == []                                   # no warning about a drink that hangs
+    s = store.public_stats(2000, tz=UTC)
+    assert s["totals"]["served"] == 0 and s["totals"]["aborted"] == 1 and s["totals"]["volume_ml"] == 0
+    assert s["aborts"] == {"by_hand": 1, "interrupted": 0, "avg_after_s": 11.0,
+                           "while": [{"name": "Orange Juice", "count": 1}]}
+
+
+def test_an_abort_without_step_events_books_nothing(rec, store):
+    start(rec, 1000)
+    rec.handle(Events.TOPIC_DOSE_DONE, '{"drink_id": 4, "status": "aborted", "duration_s": 7}', 1007)
+    row, = store.recent_doses()
+    assert (row["status"], row["volume_ml"], row["abort_code"], row["abort_s"]) == ("aborted", 0, None, 7.0)
+    assert used(store) == {}
+
+
+def test_a_timeout_that_poured_something_counts_for_the_bottle(rec, store):
+    start(rec, 1000)
+    step(rec, 1030, "poured", 1, result="timeout", poured_ml=12)
+    step(rec, 1040, "poured", 2)
+    done(rec, 1041, status="partial", failed=["vodka"])
+    assert used(store) == {"vodka": 12, "oj": 120} and store.recent_doses()[0]["volume_ml"] == 132
+
+
+def test_unknown_amounts_and_missing_messages(rec, store):
+    start(rec, 1000)
+    step(rec, 1005, "poured", 1, poured_ml=None)          # the scale said nothing: the plan is the best guess
+    done(rec, 1012)                                       # nothing was heard about the orange juice
+    assert used(store) == {"vodka": 60, "oj": 120}
+    assert store.export_rows("pours")[0]["ml"] is None
+    start(rec, 1100)
+    step(rec, 1105, "poured", 1, poured_ml=None, result="timeout")
+    step(rec, 1106, "poured", 2, poured_ml=-2)            # noise of an empty scale
+    done(rec, 1107, status="failed", failed=["vodka", "oj"])
+    assert store.recent_doses(1)[0]["volume_ml"] == 0
+
+
+def test_a_message_that_comes_twice_counts_once(rec, store):
+    start(rec, 1000)
+    start(rec, 1000)
+    step(rec, 1008, "poured", 1)
+    step(rec, 1008, "poured", 1)
+    done(rec, 1020)
+    done(rec, 1020)
+    assert len(store.recent_doses()) == 1 and len(store.export_rows("pours")) == 1
+    assert store.counters()["pour:ok"]["n"] == 1 and store.counters()["drink:ok"]["n"] == 1
+
+
+def test_steps_without_the_start_of_the_drink_are_not_lost(rec, store):
+    step(rec, 1000, "end", status="ok")
+    assert store.recent_doses() == []                     # an end alone is no drink
+    step(rec, 1005, "poured", 2)
+    done(rec, 1006)
+    row, = store.recent_doses()
+    assert row["drink"] == "Screwdriver" and row["status"] == "ok" and row["volume_ml"] == 120
+
+
+def test_broken_steps_do_no_harm(rec, store):
+    start(rec, 1000)
+    for bad in ({"phase": "dance"}, {"phase": "poured", "step": "x"}, {"phase": "poured", "step": 0},
+                {"phase": "poured", "step": [1], "code": {}}, {"phase": ["pour"]}, {}):
+        rec.handle("Hector9000/event/step", json.dumps(dict({"drink_id": 4}, **bad)), 1001)
+    rec.handle("Hector9000/event/step", "[]", 1001)
+    assert store.export_rows("pours") == []
+    step(rec, 1005, "poured", 1, poured_ml="viel", duration_s=True, first_s=-4, valve="x", result="toll")
+    p, = store.export_rows("pours")
+    assert (p["ml"], p["duration_s"], p["first_s"], p["valve"], p["result"]) == (None, None, None, None, "error")
+
+
+def test_a_power_cut_in_the_middle_of_a_drink_loses_nothing(tmp_path):
+    path = str(tmp_path / "stats.db")
+    rec = StatsRecorder(StatsStore(path))
+    start(rec, 1000)
+    step(rec, 1008, "poured", 1, poured_ml=58)
+    # no close(): what a second connection sees is what is on the card
+    after = StatsStore(path)
+    assert [p["ml"] for p in after.export_rows("pours")] == [58]
+    after.abort_running(9000, older_than=8000)
+    row, = after.recent_doses()
+    assert row["status"] == "aborted" and row["volume_ml"] == 58 and row["abort_s"] is None
+    assert after.public_stats(9100, tz=UTC)["aborts"]["interrupted"] == 1
+
+
+# ------------------------------------------------------------------ display and bell --
+def ui(rec, now, action, detail=None, seconds=None):
+    rec.handle("Hector9000/event/ui", json.dumps({"action": action, "detail": detail, "seconds": seconds}), now)
+
+
+def test_display_events_are_collected_and_written_together(tmp_path):
+    path = str(tmp_path / "stats.db")
+    store = StatsStore(path)
+    rec, other = StatsRecorder(store), StatsStore(path)
+    rec.tick(1000)
+    ui(rec, 1001, "wake", seconds=300)
+    ui(rec, 1002, "open", "Gin & Tonic")
+    assert other.recent_ui() == []
+    rec.tick(1005)
+    assert other.recent_ui() == []                        # still waiting, that saves the SD card
+    rec.tick(1016)
+    assert [e["action"] for e in other.recent_ui()] == ["open", "wake"]
+    ui(rec, 1017, "order", "Gin & Tonic", 6.5)
+    start(rec, 1018)                                      # travels with the next commit
+    assert other.recent_ui(1)[0]["seconds"] == 6.5
+
+
+def test_display_events_keep_no_private_text(rec, store):
+    ui(rec, 1, "denied", "hunter2", 3)
+    ui(rec, 2, "theme", "<script>alert(1)</script>")
+    ui(rec, 3, "keylogger", "x")
+    ui(rec, 4, "open", "x" * 5000)                        # longer than a message may be
+    ui(rec, 5, "open", "y" * 300)
+    ui(rec, 6, "wake", seconds=-5)
+    store.flush()
+    assert [(e["action"], e["detail"], e["seconds"]) for e in reversed(store.recent_ui())] == [
+        ("denied", None, 3), ("theme", None, None), ("open", "y" * 100, None), ("wake", None, None)]
+    assert "hunter2" not in json.dumps([store.export_rows(t) for t in ("ui_events", "counters", "events")])
+
+
+def test_display_statistics(rec, store):
+    for i in range(4):
+        ui(rec, 100 + i, "open", "Gin & Tonic")
+    ui(rec, 105, "order", "Gin & Tonic", 8)
+    ui(rec, 106, "order", "Gin & Tonic", 4)
+    ui(rec, 107, "back", "Gin & Tonic", 3)
+    ui(rec, 108, "lang", "en")
+    ui(rec, 109, "calm", "on")
+    ui(rec, 110, "bell")
+    rec.handle("Hector9000/ring", "manual", 110)
+    rec.handle("Hector9000/ring", "1", 111)
+    rec.handle("Hector9000/ring", "1", 112, retained=True)
+    store.flush()
+    s = store.public_stats(200, tz=UTC)
+    d, gin = s["display"], s["drinks"][0]
+    assert (d["opened"], d["ordered"], d["conversion_pct"], d["decide_avg_s"], d["look_avg_s"]) == (4, 2, 50.0, 6.0, 3.0)
+    assert (d["bell_manual"], d["bell_party"], d["languages"], d["calm"]) == (1, 1, {"en": 1}, {"on": 1})
+    assert (gin["name"], gin["conversion_pct"], gin["decide_s"], gin["avg_s"]) == ("Gin & Tonic", 50.0, 6.0, None)
+    assert sum(d["by_hour"]) == d["touches"] == 10
+
+
+def test_a_flood_of_taps_is_limited_and_does_not_push_out_maintenance(rec, store):
+    rec.handle("Hector9000/cleanMe", "true", 1)
+    for i in range(5000):
+        ui(rec, 2, "page")
+    for i in range(3000):
+        rec.handle("Hector9000/ring", "1", 3)
+    store.flush()
+    assert store._one("SELECT COUNT(*) AS n FROM ui_events")["n"] == 240
+    assert [e["kind"] for e in store.recent_events()] == ["clean"] and store.counters()["ring:party"]["n"] == 30
+
+
+# ------------------------------------------------------------------ permanent counters --
+def test_long_term_numbers_survive_the_row_limits(store, monkeypatch):
+    import Hector9000.utils.StatsStore as SSt
+    for name in ("MAX_DOSES", "MAX_EVENTS", "MAX_ERRORS", "MAX_POURS"):
+        monkeypatch.setattr(SSt, name, 20)
+    rec = StatsRecorder(store)
+    for i in range(110):
+        at = 100000 + i * 300
+        start(rec, at)
+        step(rec, at + 5, "poured", 1)
+        done(rec, at + 9, status="ok")
+        store.add_event(at, "doom", 60 + i)
+        store.add_error(at, "x", "error", "m")
+        if i % 30 == 29:
+            store.prune(at + 10)
+    store.prune(100000 + 110 * 300)
+    s = store.public_stats(140000, tz=UTC)
+    assert len(store.export_rows("doses")) == 20 and s["totals"]["served"] == 20
+    assert s["lifetime"] == {"served": 110, "liters": 19.8}
+    assert s["doom"] == {"plays": 110, "seconds": sum(range(60, 170)), "longest_s": 169}
+    assert s["errors"]["total"] == 110
+    assert [(m["n"], m["ts"]) for m in s["milestones"]["reached"]] == [
+        (1, 100000), (10, 102700), (50, 114700), (100, 129700)] and s["milestones"]["next"] == 250
+
+
+def test_made_up_names_cannot_fill_the_counters(store):
+    for i in range(3000):
+        store.count(1000, "ml:%d" % i)
+    kinds = store.counters()
+    assert len(kinds) <= 1001 and kinds["ml:other"]["n"] == 2000
+
+
+# ------------------------------------------------------------------ old databases --
+OLD_SCHEMA = """
+CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE doses(id INTEGER PRIMARY KEY, ts REAL NOT NULL, ended REAL, drink_id INTEGER, drink TEXT NOT NULL,
+    alcohol INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'running', cup_ml INTEGER,
+    volume_ml INTEGER NOT NULL DEFAULT 0, duration_s REAL, planned TEXT, failed TEXT);
+CREATE INDEX doses_ts ON doses(ts);
+CREATE TABLE ingredient_use(id INTEGER PRIMARY KEY, dose_id INTEGER, ts REAL NOT NULL, code TEXT NOT NULL,
+    name TEXT, ml INTEGER NOT NULL, alcohol INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX iu_code ON ingredient_use(code, ts);
+CREATE TABLE errors(id INTEGER PRIMARY KEY, ts REAL NOT NULL, source TEXT, level TEXT, message TEXT,
+    acked INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX errors_ts ON errors(ts);
+CREATE TABLE events(id INTEGER PRIMARY KEY, ts REAL NOT NULL, kind TEXT NOT NULL, detail TEXT);
+CREATE INDEX events_kind ON events(kind, ts);
+CREATE TABLE samples(ts REAL PRIMARY KEY, cpu_temp REAL, load1 REAL, mem_pct REAL, disk_pct REAL,
+    throttled INTEGER, uptime REAL);
+CREATE TABLE bottles(code TEXT PRIMARY KEY, name TEXT, capacity_ml INTEGER NOT NULL DEFAULT 700, refilled REAL);
+"""
+OLD_TABLES = ("meta", "doses", "ingredient_use", "errors", "events", "samples", "bottles")
+
+
+def old_database(path):
+    """What the version before this one left on the device (commit 3c86ba4)."""
+    con = sqlite3.connect(path)
+    con.executescript(OLD_SCHEMA)
+    con.execute("INSERT INTO meta VALUES('share_started', '900')")
+    con.execute("INSERT INTO doses VALUES(1, 1000, 1025, 2, 'Moscow Mule', 1, 'ok', 400, 180, 25, ?, '[]')", (json.dumps(PLAN),))
+    con.execute("INSERT INTO doses VALUES(2, 2000, 2025, 2, 'Kiew Mule', 1, 'partial', 400, 60, 25, ?, '[\"oj\"]')", (json.dumps(PLAN),))
+    con.execute("INSERT INTO doses VALUES(3, 3000, NULL, 4, 'Screwdriver', 1, 'running', 400, 0, NULL, ?, NULL)", (json.dumps(PLAN),))
+    con.executemany("INSERT INTO ingredient_use VALUES(?,?,?,?,?,?,?)", [
+        (1, 1, 1000, "vodka", "Vodka", 60, 1), (2, 1, 1000, "oj", "Orange Juice", 120, 0), (3, 2, 2000, "vodka", "Vodka", 60, 1)])
+    con.execute("INSERT INTO errors VALUES(1, 2025, 'dosing', 'error', 'leer', 0)")
+    con.executemany("INSERT INTO events VALUES(?,?,?,?)", [(1, 500, "boot", ""), (2, 1500, "doom", "90"), (3, 1600, "clean", "")])
+    con.executemany("INSERT INTO samples VALUES(?,?,?,?,?,?,?)", [(600, 50.0, 0.1, 30, 40, 0, 100), (660, 61.0, 0.1, 30, 40, 0, 160)])
+    con.execute("INSERT INTO bottles VALUES('vodka', 'Vodka', 700, 1500)")
+    con.commit()
+    con.close()
+
+
+def content(path):
+    """The columns and rows of the old tables, whatever else there is by now."""
+    con = sqlite3.connect(path)
+    old = sqlite3.connect(":memory:")
+    old.executescript(OLD_SCHEMA)
+    out = {}
+    for t in OLD_TABLES:
+        cols = ", ".join(r[1] for r in old.execute("PRAGMA table_info(%s)" % t))
+        where = " WHERE key != 'tracked_since'" if t == "meta" else ""
+        out[t] = con.execute("SELECT %s FROM %s%s ORDER BY 1" % (cols, t, where)).fetchall()
+    con.close()
+    return out
+
+
+def check_migrated(store):
+    s = store.public_stats(4000, tz=UTC)
+    assert (s["totals"]["served"], s["totals"]["volume_ml"], s["lifetime"]["served"]) == (2, 240, 2)
+    assert [(d["name"], d["count"]) for d in s["by_drink"]] == [("Kiew Mule", 2)]        # one drink, renamed
+    assert s["doom"]["seconds"] == 90 and s["maintenance"]["clean"] == 1 and s["errors"]["total"] == 1
+    assert s["machine"]["temp_peak_c"] == 61.0 and s["machine"]["running_h"] is not None
+    c = store.counters()
+    assert (c["ml:vodka"]["n"], c["ml:vodka"]["total"], c["drink:ok"]["n"], c["up"]["total"]) == (2, 120, 1, 120)
+    assert s["display"] is None and s["bottles"] == [] and s["pouring"]["count"] == 0     # nothing is made up
+
+
+def test_an_old_database_is_taken_over_completely(tmp_path):
+    path = str(tmp_path / "stats.db")
+    old_database(path)
+    before = content(path)
+    for _ in range(3):                                    # every start does it again, nothing doubles
+        store = StatsStore(path)
+        check_migrated(store)
+        store.close()
+        assert content(path) == before
+    rec = StatsRecorder(StatsStore(path))
+    rec.resume(3010)                                      # and the drink that was running goes on
+    step(rec, 3012, "poured", 1, poured_ml=59)
+    done(rec, 3020, status="partial", failed=["oj"])
+    assert rec.store.recent_doses(1)[0]["volume_ml"] == 59
+
+
+def test_a_migration_that_was_interrupted_is_finished_at_the_next_start(tmp_path, monkeypatch):
+    class PowerCut(Exception):
+        pass
+
+    real = sqlite3.connect
+    for limit in range(1, 60):
+        path = str(tmp_path / ("stats%d.db" % limit))
+        old_database(path)
+        before = content(path)
+        left = [limit]
+
+        class Fragile(sqlite3.Connection):
+            def execute(self, sql, *args):
+                left[0] -= 1
+                if left[0] < 0:
+                    raise PowerCut()
+                return super().execute(sql, *args)
+
+            def executescript(self, script):              # statement by statement, like the real thing
+                for statement in script.split(";"):
+                    self.execute(statement)
+
+        monkeypatch.setattr(sqlite3, "connect", lambda p, **kw: real(p, factory=Fragile, **kw))
+        try:
+            StatsStore(path)
+            finished = True
+        except PowerCut:
+            finished = False
+        monkeypatch.setattr(sqlite3, "connect", real)
+        store = StatsStore(path)
+        check_migrated(store)
+        store.close()
+        assert content(path) == before, limit
+        if finished:
+            break
+    assert finished and limit > 20                        # every point in between was tried
+
+
+def test_the_old_version_can_go_on_with_the_new_database(tmp_path):
+    """hector-update goes back to the version before if the new one does not come up."""
+    path = str(tmp_path / "stats.db")
+    old_database(path)
+    StatsStore(path).close()
+    con = sqlite3.connect(path)                           # the statements of the old code, word for word
+    con.execute("INSERT OR REPLACE INTO samples VALUES(?,?,?,?,?,?,?)", (4000, 50.0, 0.1, 30, 40, 0, 1))
+    con.execute("INSERT INTO doses(ts, drink_id, drink, alcohol, status, cup_ml, planned) VALUES(?,?,?,?, 'running', ?, ?)",
+                (4000, 1, "Old", 0, 400, "[]"))
+    con.execute("UPDATE doses SET ended=?, status=?, volume_ml=?, duration_s=?, failed=? WHERE id=4", (4020, "ok", 50, 20, "[]"))
+    con.commit()
+    con.close()
+    c = StatsStore(path).counters()                       # back on the new version: the gap is closed
+    assert c["drink:ok"]["n"] == 2 and c["up"]["n"] == 3
+
+
+# ------------------------------------------------------------------ what follows from it --
+def pour_row(at, ml=50, duration=6.0, first=1.0, result="ok"):
+    return {"ts": at, "ml": ml, "duration_s": duration, "first_s": first, "result": result, "name": "Gin", "valve": 3}
+
+
+def test_flow_and_the_hint_that_a_bottle_is_empty():
+    usual = [pour_row(1000 - i) for i in range(20)]                # 10 ml/s
+    assert Insights.flow(usual[0]) == 10.0
+    assert Insights.flow(pour_row(1, result="timeout")) is None and Insights.flow(pour_row(1, ml=2)) is None
+    assert Insights.bottle_hint(usual) is None and Insights.bottle_hint([]) is None
+    slow = [pour_row(2000 - i, duration=16.0) for i in range(3)]
+    assert Insights.bottle_hint(slow + usual) == "slow"
+    assert Insights.bottle_hint(slow + usual, level_pct=80) == "clogged"
+    assert Insights.bottle_hint(slow + usual, refilled=3000) is None          # a new bottle, nothing known yet
+    timeout = [pour_row(2000, ml=3, result="timeout")]
+    assert Insights.bottle_hint(timeout + usual) == "empty"
+    assert Insights.bottle_hint(timeout + usual, level_pct=90) == "clogged"
+    assert Insights.bottle_hint([pour_row(2001)] + timeout + usual) is None   # it runs again
+
+
+def test_bottle_statistics(rec, store):
+    for i in range(12):
+        at = 1000 + i * 100
+        start(rec, at)
+        # 60 ml in 5 s at first, in 10 s at the end; the first drop after 0.8 s
+        step(rec, at + 9, "poured", 1, poured_ml=63, duration_s=5.8 if i < 7 else 10.8)
+        step(rec, at + 20, "poured", 2, result="timeout" if i == 11 else "ok", poured_ml=120 if i < 11 else 4)
+        done(rec, at + 21)
+    s = store.public_stats(5000, tz=UTC)
+    juice, vodka = s["bottles"]
+    assert (vodka["code"], vodka["valve"], vodka["pours"], vodka["timeouts"]) == ("vodka", 4, 12, 0)
+    assert (vodka["accuracy_pct"], vodka["avg_diff_ml"], vodka["first_drop_s"]) == (105.0, 3.0, 0.8)
+    assert vodka["flow_trend_pct"] == -50 and vodka["hint"] == "slow" and juice["hint"] == "empty"
+    assert s["valves"] == [{"valve": 4, "pours": 12, "timeouts": 0, "timeout_pct": 0.0},
+                           {"valve": 5, "pours": 12, "timeouts": 1, "timeout_pct": 8.3}]
+    assert s["pouring"]["results"] == {"ok": 23, "timeout": 1} and s["pouring"]["first_pour_avg_s"] is not None
+
+
+def test_forecast_needs_a_known_level(rec, store):
+    now = 1798315000.0
+    for i in range(6):
+        start(rec, now - 7200 + i * 1200)
+        done(rec, now - 7200 + i * 1200 + 20)
+    store.refill_bottle("vodka", now - 7300, 700)
+    s = store.public_stats(now)["consumption"]
+    juice, vodka = s["ingredients"]
+    assert len(s["days"]) == len(vodka["by_day"]) == 30 and sum(vodka["by_day"]) == vodka["ml"] == 360
+    assert (vodka["remaining_ml"], vodka["drinks_left"], vodka["hours_left"]) == (340, 5, 1.9)
+    assert (juice["remaining_ml"], juice["drinks_left"], juice["hours_left"], juice["active_days_left"]) == (None,) * 4
+
+
+def test_order_of_drinks_pauses_and_evenings(store):
+    t = 100000
+    seed(store, [(t, "A", True, 100, "ok", 10), (t + 300, "B", True, 100, "ok", 10), (t + 400, "A", True, 100, "ok", 10),
+                 (t + 1000, "B", True, 100, "ok", 10), (t + 90000, "A", True, 100, "ok", 10)])
+    s = store.public_stats(t + 90100, tz=UTC)
+    assert s["followers"][0] == {"from": "A", "to": "B", "count": 2, "share": 66.7}
+    assert sum(f["count"] for f in s["followers"]) == 3                   # the next day follows nothing
+    p = s["pauses"]
+    assert (p["median_s"], p["shortest_s"], p["longest_dry_s"], p["longest_dry_to"]) == (300, 100, 89000, t + 90000)
+    assert [(e["count"], e["different"], e["per_hour"]) for e in s["evenings"]] == [(1, 1, None), (4, 2, 14.4)]
+    later = store.public_stats(t + 900000, tz=UTC)["pauses"]
+    assert later["longest_dry_s"] == 810000 and later["longest_dry_to"] is None   # still going on
+
+
+def test_vital_signs_are_added_up_per_day(store):
+    now = 1798315000.0
+    for i in range(120):
+        store.add_sample(now - 7200 + i * 60, 50.0 + i / 10.0, uptime=i, wifi_dbm=-50 - i % 3, net_rx=1000, net_tx=500,
+                         sd_bytes=2_000_000, problems=["undervoltage"] if i < 4 else [])
+    m = store.public_stats(now)["machine"]
+    assert (m["uptime_pct"], m["running_h"], m["temp_peak_c"]) == (100.0, 2.0, 61.9)
+    assert (m["wifi_avg_dbm"], m["wifi_min_dbm"], m["sd_written_gb"]) == (-51, -52, 0.24)
+    assert m["power_problem_min"] == {"undervoltage": 4}
+    empty = StatsStore(":memory:").public_stats(now)["machine"]
+    assert all(empty[k] is None for k in ("uptime_pct", "running_h", "temp_peak_c", "wifi_avg_dbm", "sd_written_gb",
+                                          "sd_mb_per_day", "net_gb", "updates", "service_restarts", "power_ons"))
