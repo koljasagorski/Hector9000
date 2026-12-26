@@ -143,3 +143,58 @@ def test_legacy_controller_messages():
     assert e.event["name"] == "finish"
     e.handle("Hector9000/LEDStrip/standby", "80,80,30,0", 3)
     assert e.event is None and e.is_idle(3)
+
+
+def biggest_jump(e, start, seconds, fps=30):
+    """Largest change of one colour channel of one LED from one frame to the next."""
+    frames = [e.frame(start + i / fps) for i in range(int(seconds * fps))]
+    return max(abs(a[p][c] - b[p][c]) for a, b in zip(frames, frames[1:])
+               for p in range(len(a)) for c in range(3))
+
+
+def test_the_drink_colour_stays_from_picking_to_the_party():
+    e = engine()
+    e.handle("Hector9000/LEDStrip/select", "#FF0080", 1)
+    assert e.frame(1.8)[0][0] > 200 and e.frame(1.8)[0][1] == 0
+    e.handle("Hector9000/doseDrink/progress", "100", 3)
+    assert e.frame(3)[14] == (255, 0, 128)
+    e.handle("Hector9000/LEDStrip/drinkfinish", "true", 4)
+    assert e.event["color"] == (255, 0, 128)
+    assert len({c for t in range(4, 24) for c in e.frame(t + 0.3)}) > 30      # colourful
+    e.handle("Hector9000/LEDStrip/select", "7", 30)                           # old UI: id only
+    assert e.event["name"] == "select" and e.event["color"] is None
+
+
+def test_party_after_half_a_minute_until_somebody_touches_the_display():
+    e = engine(idle_after=0, party_after=30)
+    assert not e.is_party(29) and e.is_party(31)
+    effects = set()
+    for t in range(31, 200):
+        e.frame(t)
+        effects.add(e._party_fx)
+    assert len(effects) >= 4
+    e.handle("Hector9000/LEDStrip/activity", "1", 200)
+    assert not e.is_party(201)
+    e.handle("Hector9000/LEDStrip/ambient", "off", 201)
+    assert not e.is_party(500) and all(c == (0, 0, 0) for c in e.frame(500))
+
+
+def test_calm_mode_never_blinks():
+    lively, calm = engine(idle_after=0, party_after=30), engine(idle_after=0, party_after=30)
+    calm.handle("Hector9000/LEDStrip/calm", "1", 0)
+    for e, blinks in ((lively, True), (calm, False)):
+        jumps = [biggest_jump(e, 31, 7)]
+        for topic, payload in (("LEDStrip/select", "#FF0000"), ("LEDStrip/dosedrink", "255,0,0"),
+                               ("LEDStrip/drinkfinish", "1"), ("cleanMe", "1"), ("openAllValves", "1")):
+            e.handle("Hector9000/" + topic, payload, 100)
+            jumps.append(biggest_jump(e, 100, 7))
+        assert (max(jumps) > 100) == blinks, jumps
+        assert blinks or max(jumps) <= 12, jumps
+    calm.handle("Hector9000/LEDStrip/calm", "0", 300)
+    assert not calm.calm
+
+
+def test_flashing_stays_below_three_changes_per_second():
+    palette = [la.hex_to_rgb(c) for c in la.PARTY]
+    frames = [la.fx_flash(i / 100, 45, palette) for i in range(1000)]
+    assert sum(a != b for a, b in zip(frames, frames[1:])) / 10 < 3

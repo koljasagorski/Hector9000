@@ -1,11 +1,18 @@
 # drinks_more_recipes.py
+#
+# "color" (optional) is what the LED strip shows for the drink: "#RRGGBB" or a CSS colour name.
+# Strong colours look best, a strip cannot show brown or grey.
+import webcolors
+
 from Hector9000.conf import database as DB
 drink_list = [
     {
         "name": "Extra Schuss Mate",
+        "color": "#FFC000",
         "recipe": [("ingr", "mate", 50)]
     }, {
         "name": "Moscow Mule",
+        "color": "#80FF20",
         "recipe": [
             ("ingr", "vodka", 60),
             ("ingr", "lime", 10),
@@ -13,14 +20,14 @@ drink_list = [
         ]
     }, {
         "name": "Gin & Tonic",
-        "color": "white",
+        "color": "#60A0FF",
         "recipe": [
             ("ingr", "gin", 40),
             ("ingr", "tonic", 120),
         ]
     }, {
         "name": "Screwdriver",
-        "color": "orange",
+        "color": "#FF7000",
         "recipe": [
             ("ingr", "vodka", 40),
             ("ingr", "oj", 120),
@@ -28,7 +35,7 @@ drink_list = [
         ]
     }, {
         "name": "Virgin Sunrise",
-        "color": "red",
+        "color": "#FF5010",
         "recipe": [
             ("ingr", "oj", 140),
             ("ingr", "gren", 15),
@@ -36,7 +43,7 @@ drink_list = [
         ]
     }, {
         "name": "Tequila Sunrise",
-        "color": "darkred",
+        "color": "#FF2000",
         "recipe": [
             ("ping", True),
             ("ingr", "tequila", 50),
@@ -49,18 +56,21 @@ drink_list = [
     },
     {
         "name": "Tschunk",
+        "color": "#FF9000",
         "recipe": [
             ("ingr", "rum", 40),
             ("ingr", "mate", 120)
         ]
     }, {
         "name": "Caipirinha",
+        "color": "#20FF20",
         "recipe": [
             ("ingr", "rum", 40),
             ("ingr", "gga", 120)
         ]
     }, {
         "name": "Gin and Sin",
+        "color": "#FF2050",
         "recipe": [
             ("ingr", "gin", 35),
             ("ingr", "lime", 20),
@@ -69,12 +79,14 @@ drink_list = [
         ]
     }, {
         "name": "Horny Bull",
+        "color": "#FFD800",
         "recipe": [
             ("ingr", "tequila", 20),
             ("ingr", "oj", 120)
         ]
     }, {
         "name": "Monkey Gland",
+        "color": "#FF5A46",
         "recipe": [
             ("ingr", "gin", 30),
             ("ingr", "oj", 40),
@@ -82,18 +94,21 @@ drink_list = [
         ]
     }, {
         "name": "Margarita",
+        "color": "#B0FF30",
         "recipe": [
             ("ingr", "vodka", 20),
             ("ingr", "oj", 120)
         ]
     }, {
         "name": "Shirley Temple",
+        "color": "#FF1080",
         "recipe": [
             ("ingr", "gga", 100),
             ("ingr", "gren", 5)
         ]
     }, {
         "name": "Raspberry Zero",
+        "color": "#FF0060",
         "recipe": [
             ("ingr", "oj", 160),
             ("ingr", "pine", 60),
@@ -101,6 +116,7 @@ drink_list = [
         ]
     }, {
         "name": "Raspberry Pi",
+        "color": "#E0004D",
         "recipe": [
             ("ingr", "oj", 140),
             ("ingr", "pine", 60),
@@ -130,6 +146,17 @@ ingredients = myDB.get_AllIngredientsAsDict()
 def doable(drink, available):
     return False not in [ing in available for ing in [step[1]
                                                       for step in drink["recipe"] if step[0] == "ingr"]]
+
+
+def color_of(drink):
+    """LED colour of a drink as "#rrggbb", None if it has no (valid) one."""
+    value = drink.get("color")
+    try:
+        if str(value).startswith("#"):
+            return webcolors.normalize_hex(value)
+        return webcolors.name_to_hex(value) if value else None
+    except ValueError:
+        return None
 
 
 def alcoholic(drink):

@@ -156,6 +156,10 @@ nur im Container (`debian:bookworm`, arm64), als System des Images im Container 
 * **LED-Dienst** stürzte in einer Schleife ab: Adafruit-Blinka 10 braucht `gpiod`, installiert es aber nicht selbst. Steht jetzt in `requirements-bookworm.txt`.
 * **Mauszeiger:** Der HDMI-Anschluss meldet sich per CEC als Zeigegerät, `cage` zeigt deshalb dauerhaft einen Zeiger. `deploy/udev/90-hector-input.rules` blendet
   das Gerät aus; die WebUI zeigt den Zeiger nur, solange eine echte Maus bewegt wird.
+* **LED:** Der Streifen hat 45 LEDs je Strang (15 unten, 30 oben, zwei Stränge parallel). Eingestellt auf dem Gerät in `/etc/hector9000/config.json`
+  (`{"ws2812": {"count": 45, "base": 15}}`), im Repo stehen weiter 15/5. Farbe je Getränk: `"color"` in `conf/drinks.py`. Ist das Getränk fertig, läuft
+  20 s Party; nach `party_after_seconds` (30) ohne Berührung Zufalls-Party. `LEDStrip/calm` = `1` (Knopf in der UI, retained) schaltet alles Blinken ab.
+  Blinken bleibt absichtlich unter 3 Wechseln pro Sekunde (Epilepsie).
 * **IPv6:** Im WLAN des Geräts ist IPv6 tot, `pip` hing pro Verbindung bis zum Timeout. `provision.sh` bevorzugt deshalb IPv4 (`/etc/gai.conf`).
 
 ## 5. Regeln und Entscheidungen

@@ -59,7 +59,8 @@ class HectorController:
             data = {
                 "name": drinkitem["name"],
                 "id": idOfDrink,
-                "alcohol": drinks.alcoholic(drinkitem)}
+                "alcohol": drinks.alcoholic(drinkitem),
+                "color": drinks.color_of(drinkitem)}
             datalist.append(data)
             idOfDrink = idOfDrink + 1
         return json.dumps({"drinks": datalist})
@@ -192,10 +193,9 @@ class HectorController:
         self.client.publish(self.get_progressTopic(msg.topic), progress)
         steps = 100 / len(drink["recipe"])
         if self.LED:
-            if "color" in drink.keys():
-                self.hector.dosedrink(
-                    color=webcolors.name_to_rgb(
-                        drink["color"]))
+            color = drinks.color_of(drink)
+            if color:
+                self.hector.dosedrink(color=tuple(webcolors.hex_to_rgb(color)))
             else:
                 self.hector.dosedrink()
         if self.client.want_write():

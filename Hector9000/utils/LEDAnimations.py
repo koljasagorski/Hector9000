@@ -38,6 +38,9 @@ THEME_PALETTES = {
     "lilac": ["2", "3", "A"],
 }
 
+# party: strong colours all around the colour wheel
+PARTY = ["#FF0000", "#FF7000", "#FFD800", "#00FF00", "#00FFC8", "#0050FF", "#A000FF", "#FF0090"]
+
 AMBIENT_MODES = ("theme", "random", "idle", "off")
 
 MAX_PAYLOAD = 1024   # longer messages are ignored (anonymous broker)
@@ -46,7 +49,7 @@ MAX_PAYLOAD = 1024   # longer messages are ignored (anonymous broker)
 EVENT_SECONDS = {
     "select": 60.0,
     "dosing": 300.0,     # ended by progress "end" / drinkfinish
-    "finish": 4.0,
+    "finish": 20.0,      # party: the drink is ready
     "clean": 900.0,      # no end message from the controller
     "valves": 8.0,
     "shutdown": 1e9,
@@ -133,6 +136,13 @@ def fx_palette_cycle(t, n, palette, speed=0.25):
     return [palette_at(palette, t * speed + i / max(n, 1)) for i in range(n)]
 
 
+def fx_flash(t, n, palette, rate=2.5):
+    """Alternating blocks. At most 2.5 changes per second: faster full-area flashing (3 per
+    second and more) can trigger seizures in people with photosensitive epilepsy."""
+    slot = int(t * rate)
+    return [palette[(slot + i * 6 // max(n, 1)) % len(palette)] for i in range(n)]
+
+
 RANDOM_EFFECTS = {
     "wave": fx_wave,
     "breathe": fx_breathe,
@@ -142,14 +152,32 @@ RANDOM_EFFECTS = {
 }
 
 
+PARTY_EFFECTS = {
+    "wave": lambda t, n, p: fx_wave(t, n, p, speed=0.3),
+    "chase": lambda t, n, p: fx_chase(t, n, p, speed=n * 0.9, tail=max(4, n // 4)),
+    "sparkle": lambda t, n, p: fx_sparkle(t, n, p, rate=8.0),
+    "cycle": lambda t, n, p: fx_palette_cycle(t, n, p, speed=0.4),
+    "flash": fx_flash,
+}
+
+# without any blinking or flicker: colours only drift
+CALM_EFFECTS = {
+    "wave": lambda t, n, p: fx_wave(t, n, p, speed=0.05),
+    "cycle": lambda t, n, p: fx_palette_cycle(t, n, p, speed=0.04),
+}
+
+
 class LEDEngine:
 
     def __init__(self, count=15, base=5, brightness=0.5, idle_after=300.0,
-                 column_reversed=False, rng=None, now=0.0):
+                 column_reversed=False, rng=None, now=0.0, party_after=0.0):
         self.count = int(count)
         self.base = max(0, min(int(base), self.count))
         self.brightness = max(0.0, min(1.0, float(brightness)))
-        self.idle_after = float(idle_after)
+        self.idle_after = float(idle_after)      # dim after this time without a touch, 0 = never
+        self.party_after = float(party_after)    # random party after this time, 0 = never
+        self.calm = False                        # no blinking
+        self.standby = False
         self.column_reversed = bool(column_reversed)
         self.rng = rng or random.Random()
         self.theme = "dark"
@@ -160,10 +188,14 @@ class LEDEngine:
         self._random_until = -1.0
         self._random_fx = "wave"
         self._random_palette = self.palette
+        self._party_until = -1.0
+        self._party_fx = "wave"
+        self._party_palette = self.palette
 
     # ------------------------------------------------------------ input --
     def activity(self, now):
         self.last_activity = now
+        self.standby = False
 
     def set_theme(self, payload, now):
         """payload: theme id ("pink") or JSON {"id": .., "colors": [hex, ..]}."""
@@ -202,6 +234,10 @@ class LEDEngine:
             self.event = None
         self.activity(now)
 
+    def _event_color(self):
+        """The colour of the drink stays from picking it to the party at the end."""
+        return self.event.get("color") if self.event else None
+
     def handle(self, topic, payload, now):
         """Apply one MQTT message. Unknown or broken messages are ignored."""
         if isinstance(payload, bytes):
@@ -218,30 +254,36 @@ class LEDEngine:
             elif t == "LEDStrip/activity":
                 self.activity(now)
             elif t == "LEDStrip/select":
-                self.start_event("select", now)
+                # the UI sends the colour of the drink ("#RRGGBB"), older ones its id
+                color = hex_to_rgb(payload) if payload.strip().startswith("#") else None
+                self.start_event("select", now, color=color)
+            elif t == "LEDStrip/calm":
+                self.calm = payload.strip().lower() in ("1", "true", "on")
+                self._random_until = self._party_until = -1.0
+                self.activity(now)
             elif t in ("LEDStrip/deselect", "LEDStrip/standart"):
                 self.clear_event(now)
             elif t == "LEDStrip/standby":
-                self.last_activity = now - self.idle_after - 1  # go idle now
+                self.standby = True                             # until somebody touches it
                 self.event = None
             elif t == "LEDStrip/dosedrink":
                 parts = payload.split(",")
                 color = None
                 if len(parts) >= 3:
                     color = tuple(max(0, min(255, int(float(p)))) for p in parts[:3])
-                self.start_event("dosing", now, progress=0.0, color=color)
+                self.start_event("dosing", now, progress=0.0, color=color or self._event_color())
             elif t == "doseDrink/progress":
                 if payload.strip().lower() == "end":
-                    self.start_event("finish", now)
+                    self.start_event("finish", now, color=self._event_color())
                     return
                 progress = float(payload.split()[0]) / 100.0
                 if not self.event or self.event["name"] != "dosing":
-                    self.start_event("dosing", now, progress=0.0, color=None)
+                    self.start_event("dosing", now, progress=0.0, color=self._event_color())
                 self.event["progress"] = max(0.0, min(1.0, progress))
                 self.event["until"] = now + EVENT_SECONDS["dosing"]
                 self.activity(now)
             elif t == "LEDStrip/drinkfinish":
-                self.start_event("finish", now)
+                self.start_event("finish", now, color=self._event_color())
             elif t in ("cleanMe", "dryMe"):
                 self.start_event("clean", now)
             elif t in ("openAllValves", "closeAllValves"):
@@ -254,8 +296,23 @@ class LEDEngine:
 
     # ----------------------------------------------------------- output --
     def is_idle(self, now):
-        return self.ambient == "idle" or (
+        return self.ambient == "idle" or self.standby or (
             self.idle_after > 0 and now - self.last_activity > self.idle_after)
+
+    def is_party(self, now):
+        """Nobody has touched the display for a while: attract people."""
+        return self.party_after > 0 and self.ambient != "off" and not self.is_idle(now) \
+            and now - self.last_activity > self.party_after
+
+    def _party_frame(self, now):
+        effects = CALM_EFFECTS if self.calm else PARTY_EFFECTS
+        if now >= self._party_until or self._party_fx not in effects:
+            others = [fx for fx in sorted(effects) if fx != self._party_fx]
+            self._party_fx = self.rng.choice(others)
+            keys = PARTY if self.rng.random() < 0.5 else self.rng.sample(PARTY, 3)
+            self._party_palette = [hex_to_rgb(c) for c in keys]
+            self._party_until = now + self.rng.uniform(8.0, 15.0)
+        return effects[self._party_fx](now, self.count, self._party_palette)
 
     def _column(self):
         idx = list(range(self.base, self.count))
@@ -267,25 +324,30 @@ class LEDEngine:
             return [(0, 0, 0)] * n
         if self.is_idle(now):
             return fx_breathe(now, n, self.palette[:1], period=8.0, low=0.04, high=0.25)
+        if self.is_party(now):
+            return self._party_frame(now)
         if self.ambient == "random":
+            effects = CALM_EFFECTS if self.calm else RANDOM_EFFECTS
             if now >= self._random_until:
-                self._random_fx = self.rng.choice(sorted(RANDOM_EFFECTS))
+                self._random_fx = self.rng.choice(sorted(effects))
                 keys = [k for k in CONGRESS if k != "B"]
                 self._random_palette = palette_from_keys(self.rng.sample(keys, 3))
                 self._random_until = now + self.rng.uniform(20.0, 40.0)
-            return RANDOM_EFFECTS[self._random_fx](now, n, self._random_palette)
+            return effects[self._random_fx](now, n, self._random_palette)
         return fx_wave(now, n, self.palette, speed=0.05)
 
     def _event_frame(self, now):
         ev, n = self.event, self.count
         dt = now - ev["start"]
         accent = self.palette[0]
+        color = ev.get("color") or accent
         if ev["name"] == "select":
-            return fx_breathe(dt, n, [accent], period=1.6, low=0.35, high=1.0)
+            if self.calm:
+                return [color] * n
+            return fx_breathe(dt, n, [color], period=1.6, low=0.35, high=1.0)
         if ev["name"] == "dosing":
-            color = ev.get("color") or accent
             frame = [(0, 0, 0)] * n
-            pulse = 0.4 + 0.6 * (0.5 + 0.5 * math.sin(dt * 6.0))
+            pulse = 1.0 if self.calm else 0.4 + 0.6 * (0.5 + 0.5 * math.sin(dt * 6.0))
             for i in range(self.base):
                 frame[i] = scale(color, pulse)
             col = self._column()
@@ -294,14 +356,19 @@ class LEDEngine:
                 frame[i] = scale(color, max(0.0, min(1.0, level - k)))
             return frame
         if ev["name"] == "finish":
-            frame = fx_sparkle(dt, n, palette_from_keys(["0", "1", "4", "7", "A"]), rate=12.0)
-            if int(dt * 4) % 2 == 0:
-                for i in range(self.base):
-                    frame[i] = hex_to_rgb(CONGRESS["A"])
-            return frame
+            rainbow = [hex_to_rgb(c) for c in PARTY]
+            if self.calm:
+                return fx_wave(dt, n, [color] + rainbow, speed=0.08)
+            white = (255, 255, 255)
+            show = [("chase", [color, white]), ("flash", [color, white] + rainbow),
+                    ("sparkle", rainbow), ("cycle", rainbow), ("sparkle", [color, white])]
+            fx, palette = show[int(dt / 4.0) % len(show)]
+            return PARTY_EFFECTS[fx](dt, n, palette)
         if ev["name"] == "clean":
-            return fx_wave(dt, n, palette_from_keys(["1", "A", "2"]), speed=0.4)
+            return fx_wave(dt, n, palette_from_keys(["1", "A", "2"]), speed=0.08 if self.calm else 0.4)
         if ev["name"] == "valves":
+            if self.calm:
+                return fx_wave(dt, n, palette_from_keys(["7", "6"]), speed=0.08)
             return fx_chase(dt, n, palette_from_keys(["7", "6"]), speed=12.0)
         if ev["name"] == "shutdown":
             # fade out before the reboot

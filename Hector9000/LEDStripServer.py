@@ -82,7 +82,8 @@ def main():
         count=cfg.get("count", 15),
         base=cfg.get("base", 5),
         brightness=cfg.get("brightness", 0.5),
-        idle_after=cfg.get("idle_minutes", 5) * 60,
+        idle_after=cfg.get("idle_minutes", 0) * 60,
+        party_after=cfg.get("party_after_seconds", 30),
         column_reversed=cfg.get("column_reversed", False),
         now=time.monotonic(),
     )

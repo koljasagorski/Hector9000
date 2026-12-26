@@ -58,7 +58,8 @@ config = {
         "base": 5,                # first LEDs: under the glass
         "column_reversed": False,  # True if the column's first LED is at the top
         "brightness": 0.5,        # 0..1, caps power draw and glare
-        "idle_minutes": 5         # dim idle animation after no touch (0 = never)
+        "party_after_seconds": 30,  # random party after no touch (0 = never)
+        "idle_minutes": 0         # dim after no touch, ends the party (0 = never)
     },
     "mqtt": {
         "SERVER": "localhost",
