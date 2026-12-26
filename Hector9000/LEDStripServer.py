@@ -32,6 +32,8 @@ FPS = 30
 TOPICS = [
     "Hector9000/LEDStrip/#",
     "Hector9000/doseDrink/progress",
+    "Hector9000/event/step",
+    "Hector9000/abort",
     "Hector9000/cleanMe",
     "Hector9000/dryMe",
     "Hector9000/openAllValves",
@@ -98,6 +100,8 @@ def main():
             client.subscribe(topic)
 
     def on_message(client, userdata, msg):
+        if msg.retain and msg.topic == "Hector9000/abort":
+            return
         try:
             with lock:
                 engine.handle(msg.topic, msg.payload, time.monotonic())

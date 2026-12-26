@@ -50,6 +50,7 @@ EVENT_SECONDS = {
     "select": 60.0,
     "dosing": 300.0,     # ended by progress "end" / drinkfinish
     "finish": 20.0,      # party: the drink is ready
+    "aborted": 4.0,      # solid red
     "clean": 900.0,      # no end message from the controller
     "valves": 8.0,
     "shutdown": 1e9,
@@ -235,6 +236,7 @@ class LEDEngine:
         self.ambient = "theme"
         self.last_activity = now
         self.event = None          # dict(name, start, until, ...)
+        self.no_party = False      # this drink was aborted or failed: its "end" is no reason to celebrate
         self._random_until = -1.0
         self._random_fx = "wave"
         self._random_palette = self.palette
@@ -280,7 +282,7 @@ class LEDEngine:
         self.activity(now)
 
     def clear_event(self, now):
-        if self.event and self.event["name"] != "shutdown":
+        if self.event and self.event["name"] not in ("shutdown", "aborted"):
             self.event = None
         self.activity(now)
 
@@ -321,8 +323,26 @@ class LEDEngine:
                 color = None
                 if len(parts) >= 3:
                     color = tuple(max(0, min(255, int(float(p)))) for p in parts[:3])
+                self.no_party = False
                 self.start_event("dosing", now, progress=0.0, color=color or self._event_color())
+            elif t == "abort":
+                if self.event and self.event["name"] == "dosing":     # the UI repeats it: once is enough
+                    self.no_party = True
+                    self.start_event("aborted", now)
+            elif t == "event/step":
+                step = json.loads(payload)
+                if step.get("phase") == "arm_out":
+                    self.no_party = False
+                elif step.get("phase") == "aborted":
+                    self.handle("Hector9000/abort", "", now)
+                    self.no_party = True
+                elif step.get("status") == "failed":
+                    self.no_party = True
             elif t == "doseDrink/progress":
+                if self.no_party:
+                    if self.event and self.event["name"] == "dosing":
+                        self.event = None
+                    return
                 if payload.strip().lower() == "end":
                     self.start_event("finish", now, color=self._event_color())
                     return
@@ -428,6 +448,8 @@ class LEDEngine:
                     ("comets", rainbow), ("sparkle", rainbow), ("chase", [color, white])]
             fx, palette = show[int(dt / 4.0) % len(show)]
             return PARTY_EFFECTS[fx](dt, n, palette)
+        if ev["name"] == "aborted":
+            return [(255, 0, 0)] * n
         if ev["name"] == "clean":
             return fx_wave(dt, n, palette_from_keys(["1", "A", "2"]), speed=0.08 if self.calm else 0.4)
         if ev["name"] == "valves":
