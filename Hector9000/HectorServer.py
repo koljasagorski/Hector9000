@@ -3,33 +3,42 @@
 ##
 #   HectorServer.py       Hector server with MQTT interface
 #
+#   Two MQTT clients: "HectorServer" does one thing after the other and sits inside on_message for a
+#   whole pour, so it would read an abort only afterwards. "HectorServerLive" has its own thread: it
+#   takes the abort (and stops the liquid itself) and sends progress and result while the other works.
+#
+#   HECTOR_SIM=1 runs without hardware (HectorSimulator, HECTOR_SIM_SPEED makes it faster).
+#
 
 
+import json
+import sys
+import threading
 import time
 import re
 import traceback
 from Hector9000.conf import mqttTopics
+from Hector9000.utils.HectorAPI import dose_result
 import os
 
 import paho.mqtt.client as mqtt
 from Hector9000.conf import HectorConfig as HC
 
-isSim = 0
-#isSim = os.environ.get('isHectorSim', 0)
-
-print(isSim)
-if isSim != 1:
-    from Hector9000.HectorHardware import HectorHardware as Hector
-else:
+if os.environ.get("HECTOR_SIM") == "1":     # only exactly 1: a wrong value must never select the simulator
+    print("Server: SIMULATED hardware")
     from Hector9000.HectorSimulator import HectorSimulator as Hector
+else:
+    from Hector9000.HectorHardware import HectorHardware as Hector
 
 
 MainTopic = "Hector9000/Hardware/"
+AbortTopic = "Hector9000/" + mqttTopics.APITopics.abort
 MQTTIP = "localhost"
 MQTTPORT = 1883
 co = HC.config
 hector = Hector(co)
-valve_pattern = re.compile(r"[0-9]+\,[0-9]+\,[0-9]+")
+valve_pattern = re.compile(r"[0-9]+,[0-9]+,[0-9]+(,[0-9]+)?")
+live = mqtt.Client(client_id="HectorServerLive")
 
 VERBOSE_LEVEL = 0
 
@@ -78,7 +87,7 @@ def do_arm_in():
 
 def do_arm_isInOutPos():
     log("check if arm is in OUT position")
-    return "1" if hector.arm_isInOutPos else "0"
+    return "1" if hector.arm_isInOutPos() else "0"
 
 
 def do_scale_readout():
@@ -146,9 +155,29 @@ def do_valve_close(index):
     hector.valve_close(index)
 
 
-def do_valve_dose(index, amount, timeout=30):
+def do_valve_dose(payload):
+    """Returns what goes to /return. There is always an answer, the controller waits for it."""
+    if not valve_pattern.fullmatch(payload):
+        error("Wrong payload in valve dose")
+        return dict(dose_result("error", 0), seq=None, valve=None, target=None)
+    index, amount, timeout, seq = (list(map(int, payload.split(","))) + [None])[:4]
     log("dose valve %d with amount %d" % (index, amount))
-    return hector.valve_dose(index=index, amount=amount, timeout=timeout)
+
+    def progress(ml, seconds):
+        publish_live("/progress", {"valve": index + 1, "ml": max(0, int(round(ml))), "target": amount,
+                                   "s": round(seconds, 1)}, qos=0)
+
+    try:
+        res = hector.valve_dose(index=index, amount=amount, timeout=timeout, cback=progress)
+    except Exception:
+        error(traceback.format_exc())
+        res = dose_result("error")
+    return dict(res, seq=seq, valve=index + 1, target=amount)
+
+
+def publish_live(subtopic, data, qos):
+    live.publish(MainTopic + mqttTopics.HardwareTopics.valve_dose + subtopic,
+                 json.dumps(data, separators=(",", ":")), qos=qos)
 
 
 def do_ping(num, retract):
@@ -182,9 +211,11 @@ def clean(pump):
 
 
 def on_message(client, userdata, msg):
-    log("on_message: " + str(msg.topic) + "," + str(msg.payload))
     topic = str(msg.topic)
-    if (topic.endswith("return") or topic.endswith("progress")):
+    if topic.endswith("progress"):
+        return      # our own, twice a second: not into the log (SD card)
+    log("on_message: " + topic + "," + str(msg.payload))
+    if topic.endswith("return"):
         return
     topic = topic.replace(MainTopic, "")
     if topic == "get_config":
@@ -232,29 +263,19 @@ def on_message(client, userdata, msg):
             error("Wrong payload in ping")
             return
         do_ping(int(msg.payload.decode("utf-8")), 0)
-    elif topic == mqttTopics.HardwareTopics.valve_dose:
-        span = valve_pattern.match(msg.payload.decode("utf-8")).span()
-        if not (span[0] == 0 and span[1] == len(msg.payload.decode("utf-8"))):
-            error("Wrong payload in valve dose")
+    elif topic == mqttTopics.HardwareTopics.drink_start:
+        # The controller sends the first valve_dose only after this answer. An abort that is older than
+        # the clear has reached the controller by then (same broker), a newer one stays latched here.
+        if not live.is_connected():
+            error("no drink without a working abort")
             return
-        args = list(map(int, msg.payload.decode("utf-8").split(",")))
-        ret = do_valve_dose(index=args[0], amount=args[1], timeout=args[2])
-        res = 1 if ret else -1
-        log("Sending return")
-        try:
-            client.publish(MainTopic + topic + "/return", res)
-            # ToDo: this line ^ causes trouble. Sometimes it just doesnt send the
-            # publish causing errors. Some tests need to be written to test the
-            # most reliable way to fix this
-            while not client.want_write():
-                pass
-        except Exception as e:
-            # as first try if error try again :-(
-            log(traceback.format_exc())
-            client.publish(MainTopic + topic + "/return", res)
-            while not client.want_write():
-                pass
-        log("Return Send - Dosing Complete")
+        hector.clear_abort()
+        client.publish(MainTopic + topic + "/return", msg.payload, qos=1)
+    elif topic == mqttTopics.HardwareTopics.valve_dose:
+        res = do_valve_dose(msg.payload.decode("utf-8", "replace"))
+        # through the client of the progress messages, so that it cannot overtake them
+        publish_live("/return", res, qos=1)
+        log("Return Send - Dosing Complete: " + res["result"])
     elif topic == mqttTopics.HardwareTopics.cleanMe:
         clean(int(msg.payload.decode("utf-8")))
     elif topic == mqttTopics.HardwareTopics.dryMe:
@@ -272,17 +293,54 @@ def on_subscribe(client, userdata, mid, granted_qos):
     log("Subscribed to Topic")
 
 
+def on_live_connect(client, userdata, flags, rc):
+    client.subscribe(AbortTopic, qos=1)
+
+
+def do_abort():
+    """Runs in the thread of the live client, also in the middle of a pour."""
+    try:
+        hector.abort()
+        log("ABORT: pump off, valve closed")
+    except Exception:       # must not end this thread, the UI repeats the abort
+        error(traceback.format_exc())
+
+
+def on_live_message(client, userdata, msg):
+    if not msg.retain:
+        do_abort()
+
+
+def on_live_disconnect(client, userdata, rc):
+    if rc != 0:             # nobody could abort now, so nothing may run on
+        error("connection for the abort lost")
+        do_abort()
+
+
+def start_live():
+    """Without a working abort nothing may be poured, so main() waits for the subscription."""
+    ready = threading.Event()
+    live.on_connect = on_live_connect
+    live.on_disconnect = on_live_disconnect
+    live.on_subscribe = lambda client, userdata, mid, granted_qos: ready.set()
+    live.on_message = on_live_message
+    live.connect(MQTTIP, MQTTPORT, 60)
+    live.loop_start()
+    if not ready.wait(10):
+        sys.exit("Server ERROR: no subscription for the abort")
+
+
 def main():
     do_reset()
     log("starting")
+    start_live()
     client = mqtt.Client(client_id="HectorServer")
     client.on_message = on_message
     client.on_connect = on_connect
     client.on_subscribe = on_subscribe
     client.connect(MQTTIP, MQTTPORT, 60)
     log("started")
-    while True:
-        client.loop()
+    client.loop_forever()       # single threaded like loop(), but reconnects when the broker restarts
 
 
 if __name__ == "__main__":

@@ -1,3 +1,7 @@
+import json
+import threading
+import time
+
 from Hector9000.utils import HectorAPI as api
 from Hector9000.conf import mqttTopics
 from Hector9000.utils.LEDStripAPI import LEDStripAPI
@@ -5,30 +9,72 @@ import paho.mqtt.client as mqtt
 
 
 class HectorRemote(api.HectorAPI, LEDStripAPI):
+    """The hardware for the controller, which is single threaded and sits in one call for a whole
+    drink. The MQTT client here has its own thread; the calls below wait for it on a condition.
+
+    Which drink does an abort belong to? The broker hands orders (doseDrink), aborts and the server's
+    answer to drink_start to this client in one order, so on_message can tell:
+      - Pressed after the order: it counts, even if the drink has not started yet (nothing gets lost
+        while the server is still busy with the arm or the bell of the drink before).
+      - The UI repeats the message every 500 ms, so messages at most PRESS_GAP_S apart are one press.
+        A press older than the order belongs to the drink before and is forgotten at the start.
+      - Once the drink has started every abort counts, even a late repeat: rather a drink too few
+        than liquid that does not stop. So the controller starts a drink no sooner than one second
+        after the "end" of the last one; the UI has seen that "end" by then and stopped repeating.
+    """
+
+    PRESS_GAP_S = 1.0
+    ANSWER_S = 15.0     # drink_start, arm: the server may still finish the arm and bell of the last drink
+    SILENCE_S = 8.0     # dosing: tare and first readout take 2 s, then progress comes twice a second
+    ABORT_WAIT_S = 3.0  # after an abort: the server finishes one readout (0.5 s) or the tare (1.5 s)
 
     def on_message(self, client, userdata, msg):
-        print(
-            "REMOTE: on_message: " +
-            msg.topic +
-            ", " +
-            msg.payload.decode("utf-8"))
         topic = msg.topic.replace(self.MainTopic, "")
-        if topic == "scale_readout/return":
-            self.scale_read = int(msg.payload.decode("utf-8"))
-            self.waiting_scale = False
-        elif topic == "arm_position/return":
-            self.arm_pos = int(msg.payload.decode("utf-8"))
-            self.waiting_pos = False
+        payload = msg.payload.decode("utf-8", "replace")
+        if not topic.endswith("/progress"):     # twice a second: not into the log (SD card)
+            print("REMOTE: on_message: " + msg.topic + ", " + payload)
+        if msg.retain:
+            return
+        try:
+            with self._changed:
+                self._handle(topic, payload, time.monotonic())
+                self._changed.notify_all()
+        except Exception as e:      # must not end the thread
+            print("REMOTE WARNING: ignored %s: %r" % (msg.topic, e))
+
+    def _handle(self, topic, payload, now):
+        if topic == self.OrderTopic:
+            self._ordered = now
+        elif topic == self.AbortTopic:
+            if now - self._last_abort > self.PRESS_GAP_S:
+                self._pressed = now
+            self._last_abort = now
+            self._aborted = True
+        elif topic == "drink_start/return":
+            if payload == self._drink:
+                self._started = payload
+                self._aborted = self._pressed > self._ordered
+        elif topic == "valve_dose/progress":
+            data = json.loads(payload)
+            self._progress = (data["valve"], data["ml"], data["s"])
         elif topic == "valve_dose/return":
-            self.dose_sucessfull = not (msg.payload.decode("utf-8") == "-1")
-            self.waiting_dose = False
+            data = json.loads(payload)
+            if not isinstance(data, dict):      # 1 / -1 of an old server
+                self._dose = api.dose_result("ok" if data == 1 else "timeout")
+            elif data.get("seq") == self._seq:
+                self._dose = data
+        elif topic in ("scale_readout/return", "arm_position/return"):
+            self._answers[topic] = float(payload)
         else:
             print("REMOTE WARNING: Unknown topic in HectorRemote")
 
     def on_connect(self, client, userdata, flags, rc):
-        self.client.subscribe(self.MainTopic + "scale_readout/return")
-        self.client.subscribe(self.MainTopic + "arm_position/return")
-        self.client.subscribe(self.MainTopic + "valve_dose/return")
+        # all with QoS 1: the broker keeps the order only among messages of the same QoS
+        self.client.subscribe([(topic, 1) for topic in (
+            self.OrderTopic, self.AbortTopic,
+            self.MainTopic + "drink_start/return",
+            self.MainTopic + "valve_dose/progress", self.MainTopic + "valve_dose/return",
+            self.MainTopic + "scale_readout/return", self.MainTopic + "arm_position/return")])
 
     def __init__(self):
         self.client = mqtt.Client(client_id="HectorRemote")
@@ -36,19 +82,47 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
         self.client.on_message = self.on_message
         self.client.on_connect = self.on_connect
         self.MainTopic = "Hector9000/Hardware/"
+        self.OrderTopic = "Hector9000/" + mqttTopics.APITopics.doseDrink
+        self.AbortTopic = "Hector9000/" + mqttTopics.APITopics.abort
         self.mqttip = "localhost"
         self.mqttport = 1883
-        self.waiting_pos = False
-        self.arm_pos = 0
-        self.waiting_scale = False
-        self.scale_read = 0
-        self.waiting_dose = False
-        self.dose_sucessfull = False
+        self._changed = threading.Condition()   # guards everything below
+        self._ordered = self._pressed = self._last_abort = float("-inf")
+        self._aborted = False
+        self._drink = self._started = None
+        self._seq = int(time.time())    # not the same numbers again after a restart
+        self._dose = self._progress = None
+        self._answers = {}
+        self._offline = False                   # the server fell silent; drink_start tries again
         self.client.connect(self.mqttip, self.mqttport, 60)
         self.client.loop_start()
 
-    def pub_with_subtopic(self, topic, message="true"):
-        self.client.publish(self.MainTopic + topic, message)
+    def pub_with_subtopic(self, topic, message="true", qos=0):
+        self.client.publish(self.MainTopic + topic, message, qos=qos)
+
+    def _ask(self, topic):
+        """The answer comes when the server has done everything sent before; None = no answer."""
+        with self._changed:
+            self._answers.pop(topic + "/return", None)
+            if self._offline:
+                return None
+            self.pub_with_subtopic(topic)
+            self._offline = not self._changed.wait_for(
+                lambda: topic + "/return" in self._answers, self.ANSWER_S)
+            return self._answers.get(topic + "/return")
+
+    def drink_start(self):
+        """A new drink: clears the abort of the last one. False = the server does not answer."""
+        with self._changed:
+            self._drink = str(time.time_ns())
+            self.pub_with_subtopic(mqttTopics.HardwareTopics.drink_start, self._drink, qos=1)
+            ok = self._changed.wait_for(lambda: self._started == self._drink, self.ANSWER_S)
+            self._offline = not ok
+            return ok
+
+    def is_aborted(self):
+        with self._changed:
+            return self._aborted
 
     def light_on(self):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.light_on)
@@ -63,20 +137,11 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.arm_in)
 
     def arm_isInOutPos(self):
-        self.waiting_pos = True
-        self.arm_pos = 0
-        self.pub_with_subtopic(mqttTopics.HardwareTopics.arm_position)
-        while self.waiting_pos:
-            pass
-        return self.arm_pos
+        pos = self._ask(mqttTopics.HardwareTopics.arm_position)
+        return None if pos is None else bool(pos)
 
     def scale_readout(self):
-        self.waiting_scale = True
-        self.scale_read = 0
-        self.pub_with_subtopic(mqttTopics.HardwareTopics.scale_readout)
-        while self.waiting_scale:
-            pass
-        return self.scale_read
+        return self._ask(mqttTopics.HardwareTopics.scale_readout)
 
     def scale_tare(self):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.scale_tare)
@@ -93,31 +158,40 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
     def valve_close(self, index):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.valve_close)
 
-    def valve_dose(self, index, amount, timeout=30, cback=None, progress=(0, 100), topic=""):
-        self.waiting_dose = True
-        self.dose_sucessfull = False
-        self.pub_with_subtopic(
-            mqttTopics.HardwareTopics.valve_dose,
-            str(index) +
-            "," +
-            str(amount) +
-            "," +
-            str(timeout))
-        while self.waiting_dose:
-            if self.client.want_write():
-                self.client.loop_write()
-            else:
-                pass
-        if not topic == "" and self.dose_sucessfull:
-            full_process = progress[0] + progress[1]
-            self.client.publish(topic, full_process)
-            if full_process > 99:  # use 99% for rounding error
-                self.client.publish(topic, "end")
-        else:
-            if cback:
-                cback(progress[0] + progress[1])
-            # return false for UI and cancel / Block dosing / Info to UI
-        return self.dose_sucessfull
+    def valve_dose(self, index, amount, timeout=30, cback=None):
+        """See HectorAPI. Never waits forever: "offline" when the server falls silent."""
+        with self._changed:
+            if self._aborted or self._offline:
+                return api.dose_result("aborted" if self._aborted else "offline", 0)
+            self._seq += 1
+            self._dose = self._progress = None
+            self.pub_with_subtopic(mqttTopics.HardwareTopics.valve_dose,
+                                   "%d,%d,%d,%d" % (index, amount, timeout, self._seq))
+        ml, seconds, aborting = None, 0.0, False
+        give_up = time.monotonic() + self.SILENCE_S
+        while True:
+            with self._changed:
+                self._changed.wait_for(lambda: self._dose or self._progress or self._aborted != aborting,
+                                       max(0.0, give_up - time.monotonic()))
+                dose, progress, self._progress = self._dose, self._progress, None
+                if self._aborted and not aborting:
+                    aborting, give_up = True, time.monotonic() + self.ABORT_WAIT_S
+            if dose:
+                return dose
+            if progress and progress[0] == index + 1:
+                ml, seconds = progress[1:]
+                if not aborting:
+                    give_up = time.monotonic() + self.SILENCE_S
+                    if cback:
+                        cback(ml, seconds)
+            if time.monotonic() >= give_up:
+                break
+        if aborting:
+            return api.dose_result("aborted", ml, seconds)
+        # Perhaps it is only stuck: then neither this dose nor a queued one may run on unattended.
+        self._offline = True
+        self.client.publish(self.AbortTopic, "offline", qos=1)
+        return api.dose_result("offline", ml, seconds)
 
     def finger(self, pos=0):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.finger)

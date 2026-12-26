@@ -8,7 +8,8 @@
 #   be read by anything (mosquitto_sub, a dashboard, a bot).
 #
 #     Hector9000/event/dose        a drink starts (id, name, ingredients in ml)
-#     Hector9000/event/dose_done   a drink ended (ok / partial / failed)
+#     Hector9000/event/step        what is being done right now (see step_event)
+#     Hector9000/event/dose_done   a drink ended (ok / partial / failed / aborted)
 #     Hector9000/event/error       something went wrong (source, message)
 #     Hector9000/event/doom        the Doom easter egg was closed (seconds)
 #     Hector9000/status/<service>  retained "online" / "offline" (last will)
@@ -21,12 +22,15 @@ import time
 PREFIX = "Hector9000/"
 
 TOPIC_DOSE = PREFIX + "event/dose"
+TOPIC_STEP = PREFIX + "event/step"
 TOPIC_DOSE_DONE = PREFIX + "event/dose_done"
 TOPIC_ERROR = PREFIX + "event/error"
 TOPIC_DOOM = PREFIX + "event/doom"
 TOPIC_STATUS = PREFIX + "status/"
 
 LEVELS = ("info", "warning", "error", "critical")
+PHASES = ("arm_out", "pour", "poured", "aborted", "arm_in", "end")
+STATUSES = ("ok", "partial", "failed", "aborted")
 
 # nobody should be able to flood the database through MQTT
 MAX_TEXT = 300
@@ -51,9 +55,29 @@ def dose_started(drink_id, name, alcohol, cup_ml, plan, now=None):
     })
 
 
+def step_event(phase, drink_id, drink, steps, step=0, ing=None, dosed=None, status=None, now=None):
+    """One phase of a drink, in this order: arm_out, (pour, poured) per ingredient, [aborted,]
+    arm_in, end. ing: entry of the plan (pour, poured), dosed: HectorAPI.dose_result (poured),
+    status: how the drink ended (end)."""
+    if phase not in PHASES:
+        raise ValueError("unknown phase %r" % phase)
+    data = {"phase": phase, "drink_id": int(drink_id), "drink": _text(drink),
+            "step": int(step), "steps": int(steps)}
+    if ing:
+        data.update(code=_text(ing["code"], 50), name=_text(ing["name"], 100),
+                    valve=int(ing["valve"]), ml=int(ing["ml"]))
+    if dosed:
+        data.update(poured_ml=dosed["ml"], duration_s=dosed["s"], first_s=dosed["first_s"],
+                    result=dosed["result"])
+    if status:
+        data["status"] = status
+    data["ts"] = time.time() if now is None else now
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
 def dose_finished(drink_id, status, duration_s, failed=None, now=None):
-    """status: ok (everything dosed), partial (some ingredients failed), failed."""
-    if status not in ("ok", "partial", "failed"):
+    """status: ok (everything dosed), partial (some ingredients failed), failed, aborted."""
+    if status not in STATUSES:
         raise ValueError("unknown dose status %r" % status)
     return json.dumps({
         "drink_id": int(drink_id),

@@ -1,3 +1,5 @@
+import threading
+
 from Hector9000.HectorSimulator import HectorSimulator as Hector
 from Hector9000.conf import HectorConfig as config
 
@@ -44,3 +46,24 @@ def test_light_on():
 def test_getConfig():
     conf = hector.getConfig()
     assert conf is not None
+
+
+def test_a_dose_succeeds_and_can_be_aborted(monkeypatch):
+    monkeypatch.setenv("HECTOR_SIM_SPEED", "50")
+    sim, seen = Hector(config.config), []
+    assert sim.valve_dose(3, 10)["result"] == "arm"
+    sim.arm_out()
+    res = sim.valve_dose(3, 100, cback=lambda ml, s: seen.append(ml))
+    assert res["ok"] and res["ml"] == 100 and 0 < res["s"] < 3 and seen[-1] == 100
+    threading.Timer(0.1, sim.abort).start()
+    res = sim.valve_dose(3, 5000)
+    assert res["result"] == "aborted" and 0 < res["ml"] < 500
+    assert sim.valve_dose(4, 10)["result"] == "aborted"
+    sim.clear_abort()
+    assert sim.valve_dose(4, 10)["ok"]
+
+
+def test_a_wrong_speed_is_ignored(monkeypatch):
+    for value in ("fast", "0", "-3", "nan", "inf", ""):
+        monkeypatch.setenv("HECTOR_SIM_SPEED", value)
+        assert Hector(config.config).speed == 1.0

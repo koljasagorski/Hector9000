@@ -4,7 +4,14 @@ import time
 import numpy  # sudo apt-get python-numpy
 
 
+class ScaleError(Exception):
+    pass
+
+
 class HX711:
+    # a conversion takes 0.1 s, 0.4 s after a reset; longer means that the chip or a cable is dead
+    TIMEOUT = 1.0
+
     def __init__(self, dout, pd_sck, gain=128):
         self.PD_SCK = pd_sck
         self.DOUT = dout
@@ -54,7 +61,10 @@ class HX711:
             self.GAIN = 2
 
         GPIO.output(self.PD_SCK, False)
-        self.read()
+        try:
+            self.read()
+        except ScaleError:
+            pass    # the first real reading reports it
 
     def createBoolList(self, size=8):
         ret = []
@@ -63,9 +73,13 @@ class HX711:
         return ret
 
     def read(self):
+        deadline = time.monotonic() + self.TIMEOUT
         while not self.is_ready():
-            # print("WAITING")
-            pass
+            if time.monotonic() > deadline:
+                raise ScaleError("HX711 scale does not answer")
+            # Sleeping (not spinning) hands the GIL to the other threads here, where it does no harm.
+            # If one took it while PD_SCK is high (> 60 us), the chip would power down in mid-read.
+            time.sleep(0.001)
 
         dataBits = [
             self.createBoolList(),
@@ -131,8 +145,7 @@ class HX711:
 
     def read_long(self):
         np_arr8 = self.read_np_arr8()
-        np_arr32 = np_arr8.view('uint32')
-        self.lastVal = np_arr32
+        self.lastVal = int(np_arr8.view('uint32')[0])
 
         return (self.lastVal)
 

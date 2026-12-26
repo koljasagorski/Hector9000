@@ -29,8 +29,22 @@ def error(obj):
         print("Controller ERROR: " + str(obj))
 
 
+# why an ingredient is missing, for the error list and the chat
+RESULT_TEXT = {
+    "timeout": "wurde nicht (vollständig) dosiert - Flasche leer oder Ventil klemmt?",
+    "arm": "wurde nicht dosiert - Arm nicht in Position",
+    "error": "wurde nicht dosiert - Fehler an Waage oder Ventil",
+    "offline": "wurde nicht dosiert - der Hardware-Dienst antwortet nicht",
+}
+
+
 # settings
 class HectorController:
+
+    # The next drink starts no sooner than this after the last "end": an abort that is still under way
+    # then belongs to the last drink (see HectorRemote). Nobody orders that fast by hand.
+    PAUSE_S = 1.0
+    ended = float("-inf")
 
     @staticmethod
     def get_returnTopic(topic):
@@ -123,6 +137,15 @@ class HectorController:
                 msg.topic),
             self._get_ingredients(msg))
 
+    def _do_get_positions(self, msg):
+        """The bottles exactly as dosing uses them (drinks.py reads them once at the start)."""
+        positions = []
+        for position, code in enumerate(drinks.available_ingredients, 1):
+            name, alcohol = drinks.ingredients.get(code, (code, False))[:2]
+            positions.append({"position": position, "code": code, "name": name, "alcohol": bool(alcohol)})
+        self.client.publish(self.get_returnTopic(msg.topic), json.dumps(
+            {"positions": positions}, ensure_ascii=False, separators=(",", ":")))
+
     def _do_get_servo(self, msg):
         self.client.publish(
             self.get_returnTopic(
@@ -149,6 +172,12 @@ class HectorController:
         except Exception as e:
             warning("event not published: " + str(e))
 
+    def _flush(self):
+        """Send now: inside on_message this client would send only after the whole drink."""
+        while self.client.want_write():
+            if self.client.loop_write():    # not connected (any more)
+                break
+
     def report_error(self, source, message, level="error"):
         error(source + ": " + str(message))
         self._publish_event(Events.TOPIC_ERROR, Events.error_event(source, message, level))
@@ -165,85 +194,109 @@ class HectorController:
                 code = step[1]
                 name, is_alcohol = drinks.ingredients[code][0], drinks.ingredients[code][1]
                 plan.append({"code": code, "name": name, "alcohol": bool(is_alcohol),
+                             "valve": drinks.available_ingredients.index(code) + 1,
                              "ml": self._scaled_amount(step)})
         return plan
 
     def _do_dose_drink(self, msg):
+        if getattr(msg, "retain", False):
+            warning("ignored a retained doseDrink")     # it would pour again at every restart
+            return
         drinkid = int(msg.payload)
         started = time.time()
         failed = []
+        status = "failed"
         try:
-            self._dose_drink(msg, drinkid, failed)
-        except Exception as e:
+            status = self._dose_drink(msg, drinkid, failed)
+        finally:        # on_message logs an exception and publishes the error event
+            self.client.publish(self.get_progressTopic(msg.topic), "end", qos=1)
             self._publish_event(Events.TOPIC_DOSE_DONE, Events.dose_finished(
-                drinkid, "failed", time.time() - started, failed))
-            raise   # on_message logs it and publishes the error event
-        status = "ok" if not failed else "partial"
-        self._publish_event(Events.TOPIC_DOSE_DONE, Events.dose_finished(
-            drinkid, status, time.time() - started, failed))
+                drinkid, status, time.time() - started, failed))
+            self._flush()
+            self.ended = time.monotonic()
 
     def _dose_drink(self, msg, drinkid, failed):
         debug("start dosing drink")
         drink = drinks.available_drinks[drinkid - 1]
+        plan = self._plan_dose(drink)
         self._publish_event(Events.TOPIC_DOSE, Events.dose_started(
             drinkid, drink["name"], drinks.alcoholic(drink),
-            int(self.db.get_Setting("cupsize")), self._plan_dose(drink)))
+            int(self.db.get_Setting("cupsize")), plan))
         # Return ID of drink to identify that drink creation starts
         self.client.publish(self.get_returnTopic(msg.topic), msg.payload)
-        progress = 0
-        self.client.publish(self.get_progressTopic(msg.topic), progress)
-        steps = 100 / len(drink["recipe"])
+        self.client.publish(self.get_progressTopic(msg.topic), 0)
+
+        def step(phase, **data):
+            self._publish_event(Events.TOPIC_STEP, Events.step_event(
+                phase, drinkid, drink["name"], len(plan), **data))
+            self._flush()
+
+        status = "failed"
+        try:
+            step("arm_out")
+            time.sleep(max(0.0, self.ended + self.PAUSE_S - time.monotonic()))
+            status = self._pour_drink(msg, drink, plan, failed, step)
+            if status == "aborted":
+                step("aborted")
+            elif self.LED and status != "failed":
+                self.hector.drinkfinish()
+        finally:
+            try:
+                step("arm_in")
+                self.hector.arm_in()
+                self.hector.light_off()
+                self.hector.arm_isInOutPos()    # is answered when the arm is in
+                debug("reset hardware")
+            finally:
+                step("end", status=status)
+        if status in ("ok", "partial"):
+            self.hector.ping(3, 0)
+        debug("dosing drink finished: " + status)
+        return status
+
+    def _pour_drink(self, msg, drink, plan, failed, step):
+        """Pours all ingredients. Returns the status of the drink."""
+        if self.hector.drink_start() is False:
+            self.report_error("dosing", "%s: der Hardware-Dienst antwortet nicht" % drink["name"])
+            return "failed"
         if self.LED:
             color = drinks.color_of(drink)
             if color:
                 self.hector.dosedrink(color=tuple(webcolors.hex_to_rgb(color)))
             else:
                 self.hector.dosedrink()
-        if self.client.want_write():
-            self.client.loop_write()
         self.hector.light_on()
         self.hector.arm_out()
+        self.hector.arm_isInOutPos()            # is answered when the arm is out
         debug("dose drink preparation complete")
-        for step in drink["recipe"]:
-            debug("dosing progress: " + str(progress))
-            if step[0] == "ingr":
-                pump = drinks.available_ingredients.index(step[1])
-                # todo: cash value
-                ingamount = self._scaled_amount(step)
-                # Return False to UI ?
-                dosed = self.hector.valve_dose(
-                    index=int(pump),
-                    amount=ingamount,
-                    cback=self.dose_callback,
-                    progress=(
-                        progress,
-                        steps),
-                    topic="Hector9000/doseDrink/progress")
-                if dosed is False:
-                    failed.append(step[1])
-                    self.report_error(
-                        "dosing",
-                        "%s: %s (%d ml) wurde nicht dosiert - Flasche leer, "
-                        "Ventil klemmt oder Arm nicht in Position?" % (
-                            drink["name"], drinks.ingredients[step[1]][0], ingamount))
-                self.client.publish(
-                    self.get_progressTopic(
-                        msg.topic), progress + steps)
-                if self.client.want_write():
-                    self.client.loop_write()
-            progress = progress + steps
-        debug("dosing drink finished")
-        if self.LED:
-            self.hector.drinkfinish()
-        time.sleep(1)
-        self.hector.arm_in()
-        self.hector.light_off()
-        self.hector.ping(3, 0)
-        debug("reset hardware")
-        self.client.publish(self.get_progressTopic(msg.topic), "end", qos=1)
-        while not self.client.want_write():
-            pass
-        self.client.loop_write()
+        for n, ing in enumerate(plan, 1):
+            if self.hector.is_aborted():
+                return "aborted"
+
+            def progress(ml, seconds):
+                share = min(1.0, max(0.0, ml / ing["ml"])) if ing["ml"] else 1.0
+                self.client.publish(self.get_progressTopic(msg.topic),
+                                    round(100.0 * (n - 1 + share) / len(plan), 1))
+                self._flush()
+
+            step("pour", step=n, ing=ing)
+            dosed = self.hector.valve_dose(index=ing["valve"] - 1, amount=ing["ml"], cback=progress)
+            step("poured", step=n, ing=ing, dosed=dosed)
+            if dosed["result"] == "aborted":
+                return "aborted"
+            if not dosed["ok"]:
+                failed.append(ing["code"])
+                self.report_error("dosing", "%s: %s (%d ml) %s" % (
+                    drink["name"], ing["name"], ing["ml"], RESULT_TEXT[dosed["result"]]))
+                if dosed["result"] in ("offline", "error"):
+                    return "failed"             # the other bottles would fail as well
+            progress(ing["ml"], 0)
+        time.sleep(1)                           # the last drops
+        if self.hector.is_aborted():
+            return "aborted"
+        if failed and len(failed) == len(plan):
+            return "failed"
+        return "partial" if failed else "ok"
 
     def _do_system_action(self, msg, action):
         ok = self.system.handle(action, retained=bool(getattr(msg, "retain", False)))
@@ -257,10 +310,9 @@ class HectorController:
             self._publish_event(Events.TOPIC_ERROR, Events.error_event(
                 "system", "Uhr stellen fehlgeschlagen", level="warning"))
 
-    def dose_callback(self, progress):
-        self.client.publish(self.TopicPrefix + "doseDrink/progress", progress)
-
     def on_message(self, client, userdata, msg):
+        if msg.topic.endswith("/progress") or msg.topic == self.TopicPrefix + mqttTopics.APITopics.abort:
+            return  # twice a second: not into the log (SD card). HectorRemote takes care of the abort.
         debug("on_message: topic " + str(msg.topic) +
               ", msg: " + str(msg.payload))
         try:
@@ -268,8 +320,6 @@ class HectorController:
             if ("/Hardware/" in currentTopic or "/LEDStrip/" in currentTopic
                     or "/event/" in currentTopic or "/status/" in currentTopic):
                 return  # ignore own Hardware calls, LED messages and events
-            elif currentTopic.endswith("/progress"):
-                return  # ignore our own progress messages
             elif currentTopic.endswith("/return"):
                 return  # ignore our own return messages
             elif currentTopic == self.TopicPrefix + "standby":
@@ -283,6 +333,8 @@ class HectorController:
                 self._do_get_drink(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_ingredientsList:
                 self._do_get_ingredients(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_positions:
+                self._do_get_positions(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_servo:
                 self._do_get_servo(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_allservos:
@@ -324,8 +376,7 @@ class HectorController:
                         ", msg " + str(msg.payload))
 
             debug("handled message " + currentTopic + " / " + str(msg.payload))
-            while self.client.want_write():
-                self.client.loop_write()
+            self._flush()
 
         except Exception as e:
             error(str(e) + "\n" + traceback.format_exc())
@@ -338,10 +389,12 @@ class HectorController:
         self.client.on_message = self.on_message
         self.client.on_log = self.on_log
         self.client.will_set(Events.TOPIC_STATUS + "controller", "offline", retain=True)
+        # QoS 1 messages are confirmed only after on_message, i.e. after the whole drink. From the 21st
+        # on paho would hold them back (default 20) and the live status would stop.
+        self.client.max_inflight_messages_set(500)
         self.client.connect(self.MQTTServer, 1883, 60)
         debug("started")
-        while True:
-            self.client.loop()
+        self.client.loop_forever()      # single threaded like loop(), but reconnects when the broker restarts
 
 
 def main():

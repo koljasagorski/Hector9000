@@ -12,6 +12,22 @@ def debugOut(name, value):
     print("=> %s: %d" % (name, value))
 
 
+def dose_result(result, ml=None, s=0.0, first_s=None):
+    """What valve_dose returns.
+
+    result: ok, timeout (nothing came for `timeout` seconds), aborted, arm (not in OUT position),
+    error (scale or valve), offline (HectorRemote only: the server does not answer).
+    ml: measured by the scale, None = unknown. s: seconds the valve was open.
+    first_s: seconds until the first FIRST_G grams arrived, None = nothing came.
+    """
+    return {"ok": result == "ok", "result": result,
+            "ml": None if ml is None else max(0, int(round(ml))),
+            "s": round(s, 1), "first_s": None if first_s is None else round(first_s, 1)}
+
+
+FIRST_G = 3
+
+
 class HectorAPI(object, metaclass=abc.ABCMeta):
 
     @abc.abstractmethod
@@ -68,12 +84,9 @@ class HectorAPI(object, metaclass=abc.ABCMeta):
             index: int,
             amount,
             timeout: int = 30,
-            cback = debugOut,
-            progress=(
-                0,
-                100),
-            topic: str = ""):
-        return 0
+            cback = None):
+        """Returns a dose_result(). cback(ml, seconds) is called about twice a second meanwhile."""
+        return dose_result("error")
 
     @abc.abstractmethod
     def finger(self, pos: int = 0):

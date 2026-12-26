@@ -4,7 +4,9 @@ import time
 import pytest
 
 from Hector9000 import HectorController as HC
+from Hector9000.conf import drinks
 from Hector9000.utils import Events
+from Hector9000.utils.HectorAPI import dose_result
 
 
 class FakeClient:
@@ -29,17 +31,32 @@ class FakeClient:
 
 
 class FakeHector:
-    def __init__(self, results=(True,), fail_on=None):
+    def __init__(self, results=(), fail_on=None, server=True, abort_after=None):
         self.results = list(results)
         self.fail_on = fail_on
+        self.server = server
+        self.abort_after = abort_after    # the button is pressed after so many ingredients
+        self.dosed = []
+        self.calls = []
 
-    def valve_dose(self, **kw):
+    def drink_start(self):
+        self.calls.append("drink_start")
+        return self.server
+
+    def is_aborted(self):
+        return self.abort_after is not None and len(self.dosed) >= self.abort_after
+
+    def valve_dose(self, index, amount, cback):
         if self.fail_on == "dose":
             raise RuntimeError("scale exploded")
-        return self.results.pop(0) if self.results else True
+        self.dosed.append(index)
+        cback(amount / 2, 1.0)
+        result = self.results.pop(0) if self.results else "ok"
+        return dose_result(result, amount if result == "ok" else 7, 2.0, 0.8)
 
     def __getattr__(self, name):          # light_on, arm_out, ping, ...
         def call(*a, **k):
+            self.calls.append(name)
             if self.fail_on == name:
                 raise RuntimeError(name + " failed")
         return call
@@ -82,13 +99,137 @@ def test_successful_dose_publishes_start_and_done(controller):
 
 
 def test_failed_ingredient_is_partial_and_reports_an_error(controller):
-    controller.hector = FakeHector(results=[False])
-    controller.on_message(None, None, Msg("Hector9000/doseDrink", b"1"))
+    controller.hector = FakeHector(results=["timeout"])
+    controller.on_message(None, None, Msg("Hector9000/doseDrink", DRINK))
     done = controller.client.events(Events.TOPIC_DOSE_DONE)[0]
-    assert done["status"] == "partial" and done["failed"] == ["mate"]
+    assert done["status"] == "partial" and done["failed"] == CODES[:1]
     errors = controller.client.events(Events.TOPIC_ERROR)
     assert len(errors) == 1 and errors[0]["source"] == "dosing"
     assert "Flasche" in errors[0]["message"]
+    assert "ping" in controller.hector.calls
+
+
+def test_a_drink_without_any_ingredient_failed_and_is_not_celebrated(controller):
+    controller.LED = True
+    controller.hector = FakeHector(results=["timeout", "arm", "timeout"])
+    controller.on_message(None, None, Msg("Hector9000/doseDrink", DRINK))
+    done = controller.client.events(Events.TOPIC_DOSE_DONE)[0]
+    assert done["status"] == "failed" and done["failed"] == CODES
+    assert not {"ping", "drinkfinish"} & set(controller.hector.calls)
+
+
+# --------------------------------------------------------------- live status --
+NUMBER, DRINK_DEF = next((i, d) for i, d in enumerate(drinks.available_drinks, 1)
+                         if [s[0] for s in d["recipe"]] == ["ingr"] * 3)
+DRINK = str(NUMBER).encode()
+CODES = [s[1] for s in DRINK_DEF["recipe"]]
+
+
+def order(controller, hector):
+    controller.hector = hector
+    controller.on_message(None, None, Msg("Hector9000/doseDrink", DRINK))
+    return controller.client.events(Events.TOPIC_STEP)
+
+
+def ended(controller, status):
+    """Whatever happened: arm in, light off, "end" for the old UI, one dose_done."""
+    sent = [t for t, _, _ in controller.client.sent]
+    assert [p for t, p, _ in controller.client.sent if t == "Hector9000/doseDrink/progress"][-1] == "end"
+    assert sent[-1] == Events.TOPIC_DOSE_DONE and sent.count(Events.TOPIC_DOSE_DONE) == 1
+    assert controller.client.events(Events.TOPIC_DOSE_DONE)[0]["status"] == status
+    assert controller.hector.calls.count("arm_in") == controller.hector.calls.count("light_off") == 1
+    return controller.client.events(Events.TOPIC_STEP)[-1]["status"] == status
+
+
+def test_the_steps_of_a_drink(controller):
+    steps = order(controller, FakeHector())
+    assert [(s["phase"], s["step"]) for s in steps] == [
+        ("arm_out", 0), ("pour", 1), ("poured", 1), ("pour", 2), ("poured", 2), ("pour", 3), ("poured", 3),
+        ("arm_in", 0), ("end", 0)]
+    assert all(s["steps"] == 3 and s["drink_id"] == NUMBER and s["drink"] == DRINK_DEF["name"] and s["ts"]
+               for s in steps)
+    pour, poured = steps[1:3]
+    code = CODES[0]
+    assert (pour["code"], pour["name"]) == (code, drinks.ingredients[code][0])
+    assert pour["valve"] == drinks.available_ingredients.index(code) + 1 == controller.hector.dosed[0] + 1
+    assert pour["ml"] == DRINK_DEF["recipe"][0][2] and "poured_ml" not in pour and "code" not in steps[0]
+    assert (poured["poured_ml"], poured["duration_s"], poured["first_s"], poured["result"]) == (
+        pour["ml"], 2.0, 0.8, "ok")
+    assert ended(controller, "ok") and controller.hector.calls[-1] == "ping"
+    progress = [p for t, p, _ in controller.client.sent if t == "Hector9000/doseDrink/progress"]
+    assert progress == [0, 16.7, 33.3, 50.0, 66.7, 83.3, 100.0, "end"]
+
+
+@pytest.mark.parametrize("hector, phases", [
+    (FakeHector(results=["ok", "aborted"]), ["pour", "poured"] * 2),       # in the middle of an ingredient
+    (FakeHector(abort_after=1), ["pour", "poured"]),                       # between two
+    (FakeHector(abort_after=0), []),                                       # before the first
+    (FakeHector(abort_after=3), ["pour", "poured"] * 3),                   # during the last drops
+])
+def test_an_abort_ends_the_drink_without_party_and_bell(controller, hector, phases):
+    controller.LED = True
+    steps = order(controller, hector)
+    assert [s["phase"] for s in steps] == ["arm_out"] + phases + ["aborted", "arm_in", "end"]
+    assert ended(controller, "aborted") and controller.client.events(Events.TOPIC_ERROR) == []
+    assert not {"ping", "drinkfinish"} & set(hector.calls)
+
+
+@pytest.mark.parametrize("result, text", [("offline", "antwortet nicht"), ("error", "Waage")])
+def test_a_broken_server_or_scale_ends_the_drink(controller, result, text):
+    steps = order(controller, FakeHector(results=["ok", result]))
+    assert [s["phase"] for s in steps][-4:] == ["pour", "poured", "arm_in", "end"]
+    assert steps[-3]["result"] == result and steps[-3]["poured_ml"] == 7
+    assert ended(controller, "failed") and len(controller.hector.dosed) == 2
+    errors = controller.client.events(Events.TOPIC_ERROR)
+    assert len(errors) == 1 and text in errors[0]["message"]
+
+
+def test_no_server_no_pour(controller):
+    steps = order(controller, FakeHector(server=False))
+    assert [s["phase"] for s in steps] == ["arm_out", "arm_in", "end"]
+    assert ended(controller, "failed") and controller.hector.dosed == []
+    assert "antwortet nicht" in controller.client.events(Events.TOPIC_ERROR)[0]["message"]
+
+
+def test_the_next_drink_waits_until_a_late_abort_of_the_last_one_is_through(controller, monkeypatch):
+    slept = []
+    monkeypatch.setattr(time, "sleep", slept.append)
+    order(controller, FakeHector())
+    order(controller, FakeHector())
+    assert slept[0] == 0 and 0.9 < slept[2] <= 1.0
+
+
+def test_a_retained_order_and_an_abort_do_not_start_anything(controller):
+    controller.hector = None
+    msg = Msg("Hector9000/doseDrink", DRINK)
+    msg.retain = True
+    controller.on_message(None, None, msg)
+    controller.on_message(None, None, Msg("Hector9000/abort", b"1"))
+    assert controller.client.sent == []
+
+
+def test_progress_and_abort_stay_out_of_the_log(controller, capsys):
+    for topic in ("doseDrink/progress", "Hardware/valve_dose/progress", "abort"):
+        controller.on_message(None, None, Msg("Hector9000/" + topic, b"1"))
+    assert capsys.readouterr().out == ""
+
+
+def test_positions_are_what_dosing_uses(controller, monkeypatch):
+    monkeypatch.setattr(drinks, "available_ingredients", ["gin", "new", "oj"])
+    monkeypatch.setattr(drinks, "ingredients", {"gin": ("Gin", True), "oj": ("Süßer Saft", False)})
+    controller.on_message(None, None, Msg("Hector9000/get_positions", b""))
+    (topic, payload, retain), = controller.client.sent
+    assert topic == "Hector9000/get_positions/return" and not retain and "Süßer" in payload
+    assert json.loads(payload) == {"positions": [
+        {"position": 1, "code": "gin", "name": "Gin", "alcohol": True},
+        {"position": 2, "code": "new", "name": "new", "alcohol": False},
+        {"position": 3, "code": "oj", "name": "Süßer Saft", "alcohol": False}]}
+
+
+def test_step_event_checks_the_phase():
+    with pytest.raises(ValueError):
+        Events.step_event("dance", 1, "x", 1)
+    assert json.loads(Events.dose_finished(1, "aborted", 1.0))["status"] == "aborted"
 
 
 def test_exception_during_dose_is_reported_once(controller):

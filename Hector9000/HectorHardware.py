@@ -8,8 +8,9 @@
 # imports
 from __future__ import division
 
-from time import sleep, time
+from time import monotonic, sleep
 import sys
+import threading
 
 from Hector9000.utils import HectorAPI as api
 from Hector9000.conf import HectorConfig
@@ -17,7 +18,7 @@ from Hector9000.conf import HectorConfig
 # hardware modules
 import Adafruit_PCA9685
 import RPi.GPIO as GPIO
-from Hector9000.conf.hx711 import HX711
+from Hector9000.conf.hx711 import HX711, ScaleError
 
 # settings
 
@@ -52,6 +53,12 @@ class HectorHardware(api.HectorAPI):
         log("initialization HectorHardware")
 
         self.config = cfg
+        # abort() comes from another thread than everything else. The lock guards the PCA9685 (I2C)
+        # and the pair "pump on, valve open"; it is never held while sleeping or reading the scale,
+        # so that an abort gets it within milliseconds.
+        self._lock = threading.RLock()
+        self._aborted = threading.Event()   # latch: nothing is poured until clear_abort()
+        self._open_valve = None
         GPIO.setmode(GPIO.BOARD)
 
         # setup scale (HX711)
@@ -62,7 +69,11 @@ class HectorHardware(api.HectorAPI):
         self.hx.set_reading_format("LSB", "MSB")
         self.hx.set_reference_unit(hxref)
         self.hx.reset()
-        self.hx.tare()
+        try:
+            self.hx.tare()
+        except ScaleError as e:
+            # arm, valves and light still work; every dose will fail with "error" until it is repaired
+            error(e)
 
         # setup servos (PCA9685)
         self.valveChannels = self.config["pca9685"]["valvechannels"]
@@ -184,7 +195,7 @@ class HectorHardware(api.HectorAPI):
             log("close valve")
         else:
             log("open valve")
-        if (index < 0 and index >= len(self.valveChannels) - 1):
+        if not 0 <= index < len(self.valveChannels):
             return
         if open == 0:
             log("close valve no. %d" % index)
@@ -193,87 +204,132 @@ class HectorHardware(api.HectorAPI):
         ch = self.valveChannels[index]
         pos = self.valvePositions[index][1 - open]
         log("ch %d, pos %d" % (ch, pos))
-        self.pca.set_pwm(ch, 0, pos)
+        with self._lock:
+            if open:
+                self._open_valve = index    # before the write: it may fail half way
+            self.pca.set_pwm(ch, 0, pos)
+            if not open and self._open_valve == index:
+                self._open_valve = None
 
     def valve_close(self, index):
         log("close valve")
         self.valve_open(index, open=0)
 
-    def valve_dose(
-            self,
-            index,
-            amount,
-            timeout=30,
-            cback=None,
-            progress=(
-                0,
-                100),
-            topic=""):
-        log("dose channel %d, amount %d" % (index, amount))
-        if index < 0 and index >= len(self.valveChannels) - 1:
-            return -1
-        if not self.arm_isInOutPos():
-            return -1
-        t0 = time()
-        balance = True
-        self.scale_tare()
-        self.pump_start()
-        self.valve_open(index)
-        sr: float = self.scale_readout()
-        if sr < -10:
-            amount = amount + sr
-            balance = False
-        last_over = False
-        last: float = sr
-        while True:
-            sr = self.scale_readout()
-            if balance and sr < -10:
-                warning("weight abnormality: scale balanced")
-                amount = amount + sr
-                balance = False
-            if sr > amount:
-                if last_over:
-                    log("dosing complete")
-                    break
-                else:
-                    last_over = True
-            else:
-                last_over = False
-            log("Read scale: %d" % sr)
-            if (sr - last) > 5:
-                log("reset timeout")
-                t0 = time()
-                last = sr
-            if (time() - t0) > timeout:
-                error("timeout reached")
-                self.pump_stop()
-                self.valve_close(index)
-                if cback:
-                    cback(progress[0] + progress[1])
+    def _pour_start(self, index):
+        """Pump on and valve open, unless an abort came first. One step for abort()."""
+        with self._lock:
+            if self._aborted.is_set():
                 return False
-            sleep(0.1)
-        self.pump_stop()
-        self.valve_close(index)
-        if cback:
-            cback(progress[0] + progress[1])
+            self.pump_start()
+            self.valve_open(index)
+            return True
+
+    def _pour_stop(self, index=None):
+        """Pump off, then close valve `index` (default: the one that is open). Twice does no harm."""
+        self.pump_stop()            # GPIO only: needs neither the lock nor the I2C bus
+        with self._lock:
+            self.pump_stop()        # again: _pour_start may just have switched it on
+            if index is None:
+                index = self._open_valve
+            if index is None:
+                return
+            for attempt in range(3):    # the bottle is under pressure, one I2C glitch must not keep it open
+                try:
+                    self.valve_close(index)
+                    return
+                except OSError as e:
+                    error("closing valve %d failed: %s" % (index, e))
+            raise OSError("valve %d does not close" % index)
+
+    def abort(self):
+        """Stop the liquid now and pour nothing until clear_abort(). For any thread, at any time."""
+        self._aborted.set()
+        self._pour_stop()
+
+    def clear_abort(self):
+        self._aborted.clear()
+
+    def valve_dose(self, index, amount, timeout=30, cback=None):
+        """See HectorAPI. Whatever happens, the pump is off and the valve closed afterwards."""
+        log("dose channel %d, amount %d" % (index, amount))
+        if self._aborted.is_set():
+            return api.dose_result("aborted", 0)
+        if not 0 <= index < len(self.valveChannels):
+            error("there is no valve %d" % index)
+            return api.dose_result("error", 0)
+        if not self.arm_isInOutPos():
+            return api.dose_result("arm", 0)
+        result, ml, first_s, t0 = "error", 0, None, None
+        try:
+            self.scale_tare()
+            t0 = monotonic()
+            if self._pour_start(index):
+                ml = None       # unknown until the first readout
+                sr: float = self.scale_readout()
+                # below -10 g the glass was lighter or gone when the scale was tared: count from there
+                zero = sr if sr < -10 else 0
+                last_over = False
+                last: float = sr
+                t_last = t0
+                while not self._aborted.is_set():
+                    sr = self.scale_readout()
+                    if zero == 0 and sr < -10:
+                        warning("weight abnormality: scale balanced")
+                        zero = sr
+                    ml = sr - zero
+                    now = monotonic()
+                    if first_s is None and ml >= api.FIRST_G:
+                        first_s = now - t0
+                    if cback:
+                        cback(ml, now - t0)
+                    if ml > amount:
+                        if last_over:
+                            log("dosing complete")
+                            result = "ok"
+                            break
+                        last_over = True
+                    else:
+                        last_over = False
+                    log("Read scale: %d" % sr)
+                    if (sr - last) > 5:
+                        log("reset timeout")
+                        t_last = now
+                        last = sr
+                    if (now - t_last) > timeout:
+                        error("timeout reached")
+                        result = "timeout"
+                        break
+                    self._aborted.wait(0.1)
+                else:       # aborted, the valve is closed already: what has arrived in the glass?
+                    ml = self.scale_readout() - zero
+        except Exception as e:
+            error("dosing valve %d failed: %s: %s" % (index, type(e).__name__, e))
+        finally:
+            self._pour_stop(index)
+        if result == "error" and self._aborted.is_set():
+            result = "aborted"
         log("completed reset after dosing")
-        return True
+        return api.dose_result(result, ml, monotonic() - t0 if t0 else 0.0, first_s)
+
+    def _set_pwm(self, channel, on, off):
+        with self._lock:
+            self.pca.set_pwm(channel, on, off)
 
     def finger(self, pos=0):
-        self.pca.set_pwm(self.fingerChannel, 0, self.fingerPositions[pos])
+        self._set_pwm(self.fingerChannel, 0, self.fingerPositions[pos])
 
     def ping(self, num, retract=True, cback=None):
         log("ping")
-        self.pca.set_pwm(self.fingerChannel, 0, self.fingerPositions[1])
+        self._set_pwm(self.fingerChannel, 0, self.fingerPositions[1])
         for i in range(num):
-            self.pca.set_pwm(self.fingerChannel, 0, self.fingerPositions[1])
+            self._set_pwm(self.fingerChannel, 0, self.fingerPositions[1])
             sleep(.15)
-            self.pca.set_pwm(self.fingerChannel, 0, self.fingerPositions[2])
+            self._set_pwm(self.fingerChannel, 0, self.fingerPositions[2])
             sleep(.15)
         if retract:
-            self.pca.set_pwm(self.fingerChannel, 0, self.fingerPositions[1])
+            self._set_pwm(self.fingerChannel, 0, self.fingerPositions[1])
         else:
-            self.pca.set_pwm(self.fingerChannel, 0, self.fingerPositions[0])
+            self._set_pwm(self.fingerChannel, 0, self.fingerPositions[0])
 
     def cleanAndExit(self):
         log("Cleaning...")
@@ -290,7 +346,7 @@ class HectorHardware(api.HectorAPI):
         log('{0} µs per bit'.format(pulse_length))
         pulse *= 1000
         pulse //= pulse_length
-        self.pca.set_pwm(channel, 0, pulse)
+        self._set_pwm(channel, 0, pulse)
 
 
 # end class HectorHardware
