@@ -84,7 +84,7 @@ def main():
         brightness=cfg.get("brightness", 0.5),
         idle_after=cfg.get("idle_minutes", 0) * 60,
         party_after=cfg.get("party_after_seconds", 30),
-        bell_minutes=cfg.get("bell_minutes"),
+        bell_seconds=cfg.get("bell_seconds"),
         bell_hours=cfg.get("bell_hours", 2),
         column_reversed=cfg.get("column_reversed", False),
         now=time.monotonic(),

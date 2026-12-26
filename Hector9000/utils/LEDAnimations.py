@@ -143,6 +143,48 @@ def fx_flash(t, n, palette, rate=2.5):
     return [palette[(slot + i * 6 // max(n, 1)) % len(palette)] for i in range(n)]
 
 
+def fx_scanner(t, n, palette, period=2.4):
+    """One bright spot runs up and down and drags a tail."""
+    pos = (1.0 - abs((t / period * 2) % 2 - 1.0)) * (n - 1)
+    color = palette_at(palette, t * 0.3)
+    return [scale(color, max(0.0, 1.0 - abs(i - pos) / max(3.0, n / 6.0)) ** 1.5) for i in range(n)]
+
+
+def fx_comets(t, n, palette):
+    """Three comets of different colours and speeds, one of them against the others."""
+    out = [(0, 0, 0)] * n
+    tail = max(4, n // 5)
+    for k, speed in enumerate((0.55, 0.8, -0.65)):
+        head = (t * speed * n + k * n / 3.0) % n
+        for d in range(tail):
+            i = int(head - d if speed > 0 else head + d) % n
+            glow = scale(palette[k * 2 % len(palette)], (1.0 - d / tail) ** 2)
+            out[i] = tuple(min(255, a + b) for a, b in zip(out[i], glow))
+    return out
+
+
+def fx_fire(t, n, palette):
+    """Flames from the bottom to the top. Fire is red, whatever the palette says."""
+    out = []
+    for i in range(n):
+        slot, frac = divmod(t * 5.0 - i * 0.35, 1.0)
+        a, b = _hash01("f", i // 2, int(slot)), _hash01("f", i // 2, int(slot) + 1)
+        heat = (a + (b - a) * frac) * (1.15 - 0.75 * i / max(n, 1))
+        out.append((min(255, int(420 * heat)), min(255, int(170 * heat * heat)), int(20 * heat ** 3)))
+    return out
+
+
+def fx_rocket(t, n, palette, period=3.0):
+    """A rocket climbs, bursts and fades."""
+    shot, x = divmod(t, period)
+    color = palette[int(shot) % len(palette)]
+    if x < 1.2:
+        pos = (x / 1.2) ** 1.5 * (n - 1)
+        return [scale((255, 220, 160), max(0.0, 1.0 - (pos - i) / 5.0)) if i <= pos else (0, 0, 0) for i in range(n)]
+    fade = 1.0 - (x - 1.2) / (period - 1.2)
+    return [scale(color, fade * (0.35 + 0.65 * _hash01("r", i, int(shot)))) for i in range(n)]
+
+
 RANDOM_EFFECTS = {
     "wave": fx_wave,
     "breathe": fx_breathe,
@@ -158,6 +200,10 @@ PARTY_EFFECTS = {
     "sparkle": lambda t, n, p: fx_sparkle(t, n, p, rate=8.0),
     "cycle": lambda t, n, p: fx_palette_cycle(t, n, p, speed=0.4),
     "flash": fx_flash,
+    "scanner": fx_scanner,
+    "comets": fx_comets,
+    "fire": fx_fire,
+    "rocket": fx_rocket,
 }
 
 # without any blinking or flicker: colours only drift
@@ -171,13 +217,13 @@ class LEDEngine:
 
     def __init__(self, count=15, base=5, brightness=0.5, idle_after=300.0,
                  column_reversed=False, rng=None, now=0.0, party_after=0.0,
-                 bell_minutes=None, bell_hours=2.0):
+                 bell_seconds=None, bell_hours=2.0):
         self.count = int(count)
         self.base = max(0, min(int(base), self.count))
         self.brightness = max(0.0, min(1.0, float(brightness)))
         self.idle_after = float(idle_after)      # dim after this time without a touch, 0 = never
         self.party_after = float(party_after)    # random party after this time, 0 = never
-        self.bell_minutes = sorted(float(m) for m in bell_minutes or ())  # [min, max], empty = never
+        self.bell_seconds = sorted(float(s) for s in bell_seconds or ())  # [min, max], empty = never
         self.bell_hours = float(bell_hours)      # silent this long after the last touch
         self._bell_at = None
         self.calm = False                        # no blinking, no bell
@@ -311,13 +357,13 @@ class LEDEngine:
     def bell_due(self, now):
         """True when the bell should ring: now and then during the party, never during a drink
         or cleaning, and not all night long in an empty room."""
-        if not self.bell_minutes or self.bell_minutes[0] <= 0 or self.event or self.calm \
+        if not self.bell_seconds or self.bell_seconds[0] <= 0 or self.event or self.calm \
                 or not self.is_party(now) or now - self.last_activity > self.bell_hours * 3600:
             self._bell_at = None
             return False
         due = self._bell_at is not None and now >= self._bell_at
         if due or self._bell_at is None:
-            self._bell_at = now + 60 * self.rng.uniform(self.bell_minutes[0], self.bell_minutes[-1])
+            self._bell_at = now + self.rng.uniform(self.bell_seconds[0], self.bell_seconds[-1])
         if due:
             self._party_fx, self._party_until = "flash", now + 4.0
         return due
@@ -378,8 +424,8 @@ class LEDEngine:
             if self.calm:
                 return fx_wave(dt, n, [color] + rainbow, speed=0.08)
             white = (255, 255, 255)
-            show = [("chase", [color, white]), ("flash", [color, white] + rainbow),
-                    ("sparkle", rainbow), ("cycle", rainbow), ("sparkle", [color, white])]
+            show = [("rocket", [color]), ("flash", [color, white] + rainbow),
+                    ("comets", rainbow), ("sparkle", rainbow), ("chase", [color, white])]
             fx, palette = show[int(dt / 4.0) % len(show)]
             return PARTY_EFFECTS[fx](dt, n, palette)
         if ev["name"] == "clean":

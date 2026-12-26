@@ -205,7 +205,7 @@ def rings(e, start, end, step=5):
 
 
 def test_the_bell_rings_now_and_then_while_nobody_is_there():
-    e = engine(idle_after=0, party_after=30, bell_minutes=[5, 15], bell_hours=2)
+    e = engine(idle_after=0, party_after=30, bell_seconds=[300, 900], bell_hours=2)
     times = rings(e, 0, 5 * 3600)
     gaps = [b - a for a, b in zip([30] + times, times)]
     assert 8 <= len(times) <= 24 and times[-1] <= 2 * 3600
@@ -216,11 +216,33 @@ def test_the_bell_rings_now_and_then_while_nobody_is_there():
 
 def test_no_bell_when_it_would_disturb():
     for topic, payload in (("LEDStrip/calm", "1"), ("LEDStrip/ambient", "off"), ("LEDStrip/standby", "")):
-        e = engine(idle_after=0, party_after=30, bell_minutes=[5, 15])
+        e = engine(idle_after=0, party_after=30, bell_seconds=[300, 900])
         e.handle("Hector9000/" + topic, payload, 0)
         assert not rings(e, 0, 7200), topic
-    e = engine(idle_after=0, party_after=30, bell_minutes=[1, 2])
+    e = engine(idle_after=0, party_after=30, bell_seconds=[60, 120])
     e.handle("Hector9000/cleanMe", "true", 0)
     assert not rings(e, 0, 890) and rings(e, 890, 1800)
     for off in (None, [], [0, 0]):
-        assert not rings(engine(idle_after=0, party_after=30, bell_minutes=off), 0, 3600)
+        assert not rings(engine(idle_after=0, party_after=30, bell_seconds=off), 0, 3600)
+
+
+def test_every_party_effect_gives_valid_colours_and_moves():
+    palette = [la.hex_to_rgb(c) for c in la.PARTY]
+    for name, fx in list(la.PARTY_EFFECTS.items()) + list(la.CALM_EFFECTS.items()):
+        for n in (1, 2, 15, 45):
+            frames = [fx(1000 + i / 30, n, p) for i in range(150) for p in (palette, palette[:1])]
+            assert all(len(f) == n and all(isinstance(v, int) and 0 <= v <= 255 for c in f for v in c)
+                       for f in frames), (name, n)
+        assert len({tuple(fx(1000 + i / 30, 45, palette)) for i in range(150)}) > 5, name
+        assert max(max(c) for i in range(150) for c in fx(1000 + i / 30, 45, palette)) > 150, name
+
+
+def test_the_shipped_bell_rings_every_30_to_240_seconds():
+    from Hector9000.conf.HectorConfig import config
+    cfg = config["ws2812"]
+    assert cfg["bell_seconds"] == [30, 240]
+    e = engine(idle_after=0, party_after=30, bell_seconds=cfg["bell_seconds"], bell_hours=cfg["bell_hours"])
+    e.activity(0)
+    times = rings(e, 0, 3600)
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    assert len(gaps) > 10 and min(gaps) >= 29 and max(gaps) <= 242 and len(set(gaps)) > 5
