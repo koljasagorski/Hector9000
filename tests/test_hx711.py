@@ -40,3 +40,43 @@ def test_read_long_is_one_32_bit_value(hx711):
            numpy.array([0], dtype=numpy.uint8), 0]
     value = make(hx711, raw).read_long()
     assert int(numpy.ravel(value)[0]) == 1
+
+
+class Chip:
+    """The HX711 on the pins DOUT = 1 and PD_SCK = 2. alive=False: no power, DOUT is always low."""
+
+    def __init__(self, value, alive=True):
+        self.value, self.alive, self.pulses, self.clock = value, alive, 0, False
+
+    def output(self, pin, on):
+        self.pulses += bool(on and not self.clock)
+        self.clock = bool(on)
+
+    def input(self, pin):
+        if not self.alive:
+            return 0
+        if self.pulses == 0:
+            return 0                                    # a conversion is ready
+        if self.pulses <= 24:
+            return self.value >> (24 - self.pulses) & 1
+        return 1
+
+
+def on_chip(mod, monkeypatch, chip):
+    monkeypatch.setattr(mod.GPIO, "output", chip.output, raising=False)
+    monkeypatch.setattr(mod.GPIO, "input", chip.input, raising=False)
+    hx = mod.HX711.__new__(mod.HX711)
+    hx.DOUT, hx.PD_SCK, hx.GAIN = 1, 2, 1
+    hx.LSByte, hx.MSByte, hx.MSBit, hx.LSBit = (2, -1, -1), (0, 3, 1), (0, 8, 1), (7, -1, -1)
+    hx.set_reading_format("LSB", "MSB")
+    return hx
+
+
+def test_a_scale_without_power_is_an_error_and_not_zero_grams(hx711, monkeypatch):
+    with pytest.raises(hx711.ScaleError):
+        on_chip(hx711, monkeypatch, Chip(0, alive=False)).read()
+
+
+@pytest.mark.parametrize("value", [0, 1, 0x7FFFFF, 0x800000, 0xFFFFFF])
+def test_every_value_of_a_living_scale_is_accepted(hx711, monkeypatch, value):
+    assert isinstance(on_chip(hx711, monkeypatch, Chip(value)).read_long(), int)

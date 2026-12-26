@@ -105,9 +105,10 @@ class HX711:
             GPIO.output(self.PD_SCK, True)
             GPIO.output(self.PD_SCK, False)
 
-        # check for all 1
-        # if all(item is True for item in dataBits[0]):
-        #    return (self.lastVal)
+        # A living HX711 pulls DOUT high right after the last pulse. Without power, or with a loose cable,
+        # DOUT stays low: that looks like an endless row of perfect zeros, and the pump would never stop.
+        if not any(map(any, dataBits)) and not GPIO.input(self.DOUT):
+            raise ScaleError("HX711 scale does not answer (DOUT is always low: power or cable?)")
 
         dataBytes[2] ^= 0x80
 

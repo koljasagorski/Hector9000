@@ -180,6 +180,9 @@ nur im Container (`debian:bookworm`, arm64), als System des Images im Container 
 * **Reinigen und Trocknen** laufen über `HectorHardware.flush()` und halten beim Abbruch genauso sofort an. Ein Auftrag sind zwölf Nachrichten mit
   demselben Zeitstempel (`time.monotonic()`, "Ventil,Zeit"): Der Server überspringt alles, was vor dem letzten Abbruch bestellt wurde. Knopf dafür: „Stopp“
   in den Einstellungen. Er schickt zusätzlich `closeAllValves`, denn „Alle Ventile öffnen“ schaltet keine Pumpe ein und wird vom Abbruch nicht beendet.
+* **Ohne lebende Waage wird nicht ausgeschenkt.** Fehlt dem HX711 Strom oder Kabel, liegt DOUT dauerhaft auf 0 und jede Messung sähe wie exakt 0 g aus
+  (so am 2026-12-26 auf Hector gefunden: Pin 31, zwölf Messungen nur Nullen). `conf/hx711.py` erkennt das und wirft `ScaleError`, bevor Pumpe oder Ventil
+  angehen; das Getränk endet als `failed`. Prüfen ohne Flüssigkeit: `mosquitto_pub -t Hector9000/Hardware/scale_readout -m true`, die Antwort muss rauschen.
 * **Jede Dosierung endet mit Pumpe aus und Ventil zu**, auch bei einem Fehler. Ergebnis (`HectorAPI.dose_result`): `ok`, `timeout`, `aborted`, `arm`, `error`
   (Waage, Ventil), `offline` (Dienst antwortet nicht). Bei `error` und `offline` endet das Getränk mit `failed`, sonst kommt die nächste Zutat.
   Kam gar nichts ins Glas, ist es ebenfalls `failed` (früher `partial`), ohne Party und Glocke.
