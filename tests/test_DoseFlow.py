@@ -21,7 +21,7 @@ from Hector9000 import HectorController, HectorRemote
 from Hector9000.conf import drinks
 HectorRemote.HectorRemote.SILENCE_S = 2.0
 drinks.available_drinks.append(
-    {"name": "Long", "recipe": [("ingr", code, 3) for code in drinks.available_ingredients[:11]]})
+    {"name": "Long", "recipe": [("ingr", code, 3) for code in (2 * [c for c in drinks.available_ingredients if c])[:11]]})
 HectorController.main()"""]
 LONG = len(drinks.available_drinks) + 1
 NUMBER, DRINK = next((i, d) for i, d in enumerate(drinks.available_drinks, 1)
@@ -194,10 +194,10 @@ def test_positions_and_bell(hector):
     hector.send("ring", "manual")
     hector.wait(lambda: hector.all("get_positions/return") and hector.all("Hardware/ping"), 3, "answer")
     positions = json.loads(hector.all("get_positions/return")[0])["positions"]
-    assert [p["position"] for p in positions] == list(range(1, len(drinks.available_ingredients) + 1))
-    assert [p["code"] for p in positions] == drinks.available_ingredients
+    connected = [(n, c) for n, c in enumerate(drinks.available_ingredients, 1) if c]
+    assert [(p["position"], p["code"]) for p in positions] == connected and len(connected) == 10
     assert [(p["name"], p["alcohol"]) for p in positions] == [
-        tuple(drinks.ingredients[c]) for c in drinks.available_ingredients]
+        tuple(drinks.ingredients[c]) for _, c in connected]
 
 
 def test_the_logs_do_not_grow_with_the_progress(hector):

@@ -193,6 +193,13 @@ nur im Container (`debian:bookworm`, arm64), als System des Images im Container 
 * Server und Controller verbinden sich nach einem Neustart des Brokers jetzt selbst neu (`loop_forever`), vorher hingen sie bis zum nächsten Neustart.
 * **Auf dem Gerät noch nicht erprobt** (nur mit nachgebauter und simulierter Hardware): Nachlauf aus dem Schlauch nach dem Schließen, Verhalten der echten Waage mit zwei Threads.
 
+### Zutaten und Positionen (Stand 2026-12-26)
+
+Angeschlossen: 1 Grenadine, 2 Rum, 3 Wodka, 4 Gin, 5 Tequila, 7 Zitronensaft, 8 Tonic, 9 Mate, 10 Ginger Ale, 12 Orangensaft. **6 und 11 sind leer.**
+Leer heißt `Code = ''` in `h9k.db`/`Servos`; die Zeile muss bleiben, denn der Listenplatz ist die Ventilnummer. In `conf/drinks.py` darf ein Name mehrfach
+stehen: Es gilt das erste Rezept, dessen Zutaten alle angeschlossen sind. So kommen die Originale (Ginger Beer, Limette, Ananas) von selbst zurück, sobald
+sie wieder in `Servos` stehen und `hector-controller` neu gestartet ist.
+
 ## 5. Regeln und Entscheidungen
 
 * **GitHub in beide Richtungen aktuell halten:** zu Beginn `git fetch --prune`, Upstream vergleichen, fremde oder

@@ -159,7 +159,7 @@ def read_bottle_names(db_path):
         con = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(os.path.abspath(db_path)),
                               uri=True, timeout=2)
         for code, name in con.execute(
-                "SELECT s.Code, i.Name FROM Servos s LEFT JOIN Ingredients i ON i.Code = s.Code"):
+                "SELECT s.Code, i.Name FROM Servos s LEFT JOIN Ingredients i ON i.Code = s.Code WHERE s.Code != ''"):
             names[code] = name or code
         con.close()
     except sqlite3.Error:

@@ -141,6 +141,8 @@ class HectorController:
         """The bottles exactly as dosing uses them (drinks.py reads them once at the start)."""
         positions = []
         for position, code in enumerate(drinks.available_ingredients, 1):
+            if not code:
+                continue        # nothing connected
             name, alcohol = drinks.ingredients.get(code, (code, False))[:2]
             positions.append({"position": position, "code": code, "name": name, "alcohol": bool(alcohol)})
         self.client.publish(self.get_returnTopic(msg.topic), json.dumps(

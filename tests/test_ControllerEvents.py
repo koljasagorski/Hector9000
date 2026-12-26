@@ -215,7 +215,7 @@ def test_progress_and_abort_stay_out_of_the_log(controller, capsys):
 
 
 def test_positions_are_what_dosing_uses(controller, monkeypatch):
-    monkeypatch.setattr(drinks, "available_ingredients", ["gin", "new", "oj"])
+    monkeypatch.setattr(drinks, "available_ingredients", ["gin", "new", "", "oj"])
     monkeypatch.setattr(drinks, "ingredients", {"gin": ("Gin", True), "oj": ("Süßer Saft", False)})
     controller.on_message(None, None, Msg("Hector9000/get_positions", b""))
     (topic, payload, retain), = controller.client.sent
@@ -223,7 +223,7 @@ def test_positions_are_what_dosing_uses(controller, monkeypatch):
     assert json.loads(payload) == {"positions": [
         {"position": 1, "code": "gin", "name": "Gin", "alcohol": True},
         {"position": 2, "code": "new", "name": "new", "alcohol": False},
-        {"position": 3, "code": "oj", "name": "Süßer Saft", "alcohol": False}]}
+        {"position": 4, "code": "oj", "name": "Süßer Saft", "alcohol": False}]}
 
 
 def test_step_event_checks_the_phase():

@@ -2,6 +2,10 @@
 #
 # "color" (optional) is what the LED strip shows for the drink: "#RRGGBB" or a CSS colour name.
 # Strong colours look best, a strip cannot show brown or grey.
+#
+# A name may stand here more than once, best recipe first: the first one whose ingredients are all
+# connected (table Servos in h9k.db) is on the menu. So a substitute goes away by itself when the
+# real ingredient is back.
 import webcolors
 
 from Hector9000.conf import database as DB
@@ -17,6 +21,14 @@ drink_list = [
             ("ingr", "vodka", 60),
             ("ingr", "lime", 10),
             ("ingr", "gibe", 180)
+        ]
+    }, {
+        "name": "Kiew Mule",            # without ginger beer and lime
+        "color": "#80FF20",
+        "recipe": [
+            ("ingr", "vodka", 60),
+            ("ingr", "lemon", 10),
+            ("ingr", "gga", 180)
         ]
     }, {
         "name": "Gin & Tonic",
@@ -78,6 +90,15 @@ drink_list = [
             ("ingr", "oj", 40)
         ]
     }, {
+        "name": "Gin and Sin",          # without lime
+        "color": "#FF2050",
+        "recipe": [
+            ("ingr", "gin", 35),
+            ("ingr", "lemon", 20),
+            ("ingr", "gren", 5),
+            ("ingr", "oj", 40)
+        ]
+    }, {
         "name": "Horny Bull",
         "color": "#FFD800",
         "recipe": [
@@ -115,11 +136,28 @@ drink_list = [
             ("ingr", "gren", 20)
         ]
     }, {
+        "name": "Raspberry Zero",       # without pineapple juice
+        "color": "#FF0060",
+        "recipe": [
+            ("ingr", "oj", 200),
+            ("ingr", "lemon", 20),
+            ("ingr", "gren", 20)
+        ]
+    }, {
         "name": "Raspberry Pi",
         "color": "#E0004D",
         "recipe": [
             ("ingr", "oj", 140),
             ("ingr", "pine", 60),
+            ("ingr", "gren", 20),
+            ("ingr", "vodka", 20)
+        ]
+    }, {
+        "name": "Raspberry Pi",         # without pineapple juice
+        "color": "#E0004D",
+        "recipe": [
+            ("ingr", "oj", 180),
+            ("ingr", "lemon", 20),
             ("ingr", "gren", 20),
             ("ingr", "vodka", 20)
         ]
@@ -139,7 +177,7 @@ actions = {
 
 myDB = DB.Database()
 
-available_ingredients = myDB.get_Servos_asList()
+available_ingredients = myDB.get_Servos_asList()     # index = position - 1, "" = nothing connected
 ingredients = myDB.get_AllIngredientsAsDict()
 
 
@@ -164,6 +202,13 @@ def alcoholic(drink):
                     for step in drink["recipe"] if step[0] == "ingr"]
 
 
-available_drinks = [
-    drink for drink in drink_list if doable(
-        drink, available_ingredients)]
+def menu(available):
+    """The drinks that can be made: one recipe per name, the first that is doable."""
+    found = {}
+    for drink in drink_list:
+        if doable(drink, available):
+            found.setdefault(drink["name"], drink)
+    return list(found.values())
+
+
+available_drinks = menu(available_ingredients)

@@ -110,9 +110,12 @@ class Database:
                 """INSERT INTO "Ingredients" ("Code", "Name") VALUES ('lime', 'Lime');""")
             self.cur.execute(
                 """INSERT INTO "Ingredients" ("Code", "Name") VALUES ('gibe', 'Ginger Beer');""")
+            self.cur.execute(
+                """INSERT INTO "Ingredients" ("Code", "Name") VALUES ('lemon', 'Lemon Juice');""")
             self.con.commit()
 
     def _import_servos(self):
+        """All 12 positions must have a row, '' = nothing connected (the list index is the valve)."""
         if not self._check_Table_is_Filled('servos'):
             self.cur.execute(
                 """INSERT INTO "Servos" ("ServoNr", "Code") VALUES (1, 'gren');""")
@@ -125,9 +128,9 @@ class Database:
             self.cur.execute(
                 """INSERT INTO "Servos" ("ServoNr", "Code") VALUES (5, 'tequila');""")
             self.cur.execute(
-                """INSERT INTO "Servos" ("ServoNr", "Code") VALUES (6, 'gibe');""")
+                """INSERT INTO "Servos" ("ServoNr", "Code") VALUES (6, '');""")
             self.cur.execute(
-                """INSERT INTO "Servos" ("ServoNr", "Code") VALUES (7, 'lime');""")
+                """INSERT INTO "Servos" ("ServoNr", "Code") VALUES (7, 'lemon');""")
             self.cur.execute(
                 """INSERT INTO "Servos" ("ServoNr", "Code") VALUES (8, 'tonic');""")
             self.cur.execute(
@@ -135,7 +138,7 @@ class Database:
             self.cur.execute(
                 """INSERT INTO "Servos" ("ServoNr", "Code") VALUES (10, 'gga');""")
             self.cur.execute(
-                """INSERT INTO "Servos" ("ServoNr", "Code") VALUES (11, 'pine');""")
+                """INSERT INTO "Servos" ("ServoNr", "Code") VALUES (11, '');""")
             self.cur.execute(
                 """INSERT INTO "Servos" ("ServoNr", "Code") VALUES (12, 'oj');""")
             self.con.commit()

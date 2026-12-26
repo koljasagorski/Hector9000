@@ -1,0 +1,34 @@
+"""The menu follows the bottles: which recipe is taken when something is not connected."""
+from Hector9000.conf import drinks
+
+HERE = ["gren", "rum", "vodka", "gin", "tequila", "", "lemon", "tonic", "mate", "gga", "", "oj"]
+BEFORE = ["gren", "rum", "vodka", "gin", "tequila", "gibe", "lime", "tonic", "mate", "gga", "pine", "oj"]
+
+
+def codes(drink):
+    return [s[1] for s in drink["recipe"] if s[0] == "ingr"]
+
+
+def test_the_connected_bottles_are_the_default():
+    assert drinks.available_ingredients == HERE and drinks.available_drinks == drinks.menu(HERE)
+
+
+def test_all_fifteen_drinks_can_be_made_from_what_is_there():
+    menu = drinks.menu(HERE)
+    assert len(menu) == 15 and len({d["name"] for d in menu}) == 15
+    assert all(code in HERE for d in menu for code in codes(d))
+    by_name = {d["name"]: d for d in menu}
+    assert codes(by_name["Kiew Mule"]) == ["vodka", "lemon", "gga"]
+    assert codes(by_name["Raspberry Zero"]) == ["oj", "lemon", "gren"]
+
+
+def test_the_real_recipes_come_back_with_their_bottles():
+    menu = drinks.menu(BEFORE)
+    assert [d["name"] for d in menu] == [d["name"] for d in drinks.menu(HERE)]     # same order, same ids
+    assert not any("lemon" in codes(d) for d in menu)
+
+
+def test_a_substitute_changes_neither_alcohol_nor_size():
+    for old, new in zip(drinks.menu(BEFORE), drinks.menu(HERE)):
+        assert drinks.alcoholic(old) == drinks.alcoholic(new) and old["color"] == new["color"]
+        assert sum(s[2] for s in old["recipe"] if s[0] == "ingr") == sum(s[2] for s in new["recipe"] if s[0] == "ingr")

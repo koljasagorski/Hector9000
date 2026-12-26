@@ -10,25 +10,25 @@ from datetime import datetime, timedelta
 
 # name, alcoholic, [(code, name, ml, alcohol)], popularity
 DRINKS = [
-    ("Kiew Mule", True, [("vodka", "Vodka", 60, True), ("lime", "Lime Juice", 10, False),
-                           ("gibe", "Ginger Beer", 180, False)], 9),
+    ("Kiew Mule", True, [("vodka", "Vodka", 60, True), ("lemon", "Lemon Juice", 10, False),
+                           ("gga", "Ginger Ale", 180, False)], 9),
     ("Gin & Tonic", True, [("gin", "Gin", 40, True), ("tonic", "Tonic Water", 120, False)], 8),
     ("Tschunk", True, [("rum", "Rum", 40, True), ("mate", "Club Mate", 120, False)], 10),
-    ("Caipirinha", True, [("rum", "Rum", 40, True), ("gga", "Gomme/Limette", 120, False)], 5),
+    ("Caipirinha", True, [("rum", "Rum", 40, True), ("gga", "Ginger Ale", 120, False)], 5),
     ("Screwdriver", True, [("vodka", "Vodka", 40, True), ("oj", "Orange Juice", 120, False)], 6),
     ("Tequila Sunrise", True, [("tequila", "Tequila", 50, True), ("oj", "Orange Juice", 150, False),
                                ("gren", "Grenadine", 15, False)], 4),
-    ("Margarita", True, [("tequila", "Tequila", 50, True), ("lime", "Lime Juice", 20, False)], 3),
+    ("Margarita", True, [("tequila", "Tequila", 50, True), ("lemon", "Lemon Juice", 20, False)], 3),
     ("Extra Schuss Mate", False, [("mate", "Club Mate", 250, False)], 7),
     ("Virgin Sunrise", False, [("oj", "Orange Juice", 140, False), ("gren", "Grenadine", 15, False)], 3),
-    ("Shirley Temple", False, [("gibe", "Ginger Beer", 150, False), ("gren", "Grenadine", 15, False)], 2),
+    ("Shirley Temple", False, [("gga", "Ginger Ale", 150, False), ("gren", "Grenadine", 15, False)], 2),
     ("Raspberry Zero", False, [("mate", "Club Mate", 100, False), ("gren", "Grenadine", 20, False)], 1),
     ("Horny Bull", True, [("vodka", "Vodka", 50, True), ("mate", "Club Mate", 100, False)], 1),
 ]
 
 # position and ml per second of each bottle; grenadine is thick
-VALVES = {"gren": (1, 11), "vodka": (2, 21), "gin": (3, 20), "rum": (4, 20), "tequila": (5, 19), "mate": (6, 24),
-          "oj": (7, 17), "tonic": (8, 25), "gibe": (9, 24), "lime": (10, 16), "gga": (11, 15)}
+VALVES = {"gren": (1, 11), "rum": (2, 20), "vodka": (3, 21), "gin": (4, 20), "tequila": (5, 19), "lemon": (7, 16),
+          "tonic": (8, 25), "mate": (9, 24), "gga": (10, 24), "oj": (12, 17)}
 
 
 def seed_drink(store, rng, ts, name, alcohol, plan, status, late=False):
@@ -135,8 +135,8 @@ def seed_demo(store, now, days=21, seed=42):
                          core_v=rng.choice([1.2, 1.25]), mem_free_mb=rng.randint(480, 560),
                          problems=["undervoltage"] if minute in (400, 401, 900) else [])
     for code, capacity in (("vodka", 700), ("gin", 700), ("rum", 700), ("tequila", 700),
-                           ("mate", 1000), ("oj", 1000), ("tonic", 1000), ("gibe", 700),
-                           ("lime", 700), ("gren", 500), ("gga", 700)):
+                           ("mate", 1000), ("oj", 1000), ("tonic", 1000), ("lemon", 700),
+                           ("gren", 500), ("gga", 700)):
         used = store._all("SELECT ts, ml FROM ingredient_use WHERE code=? ORDER BY ts DESC", (code,))
         since, target = now, 0.95 * capacity if code == "tequila" else rng.uniform(0.1, 0.8) * capacity
         for r in used:                                     # full again at a moment that leaves a sensible rest

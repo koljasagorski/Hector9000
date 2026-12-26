@@ -23,8 +23,8 @@ class Test_database:
 
 	def test_GetServosAsList(self):
 		servos = self.dbhelper.database.get_Servos_asList()
-		assert "['gren', 'rum', 'vodka', 'gin', 'tequila', 'gibe', 'lime', 'tonic', 'mate', " \
-			   "'gga', 'pine', 'oj']" == str(servos)
+		assert "['gren', 'rum', 'vodka', 'gin', 'tequila', '', 'lemon', 'tonic', 'mate', " \
+			   "'gga', '', 'oj']" == str(servos)
 
 	@pytest.mark.parametrize("servo, code", [(1, "gren"), (2, "rum")])
 	def test_Get_Servo(self, servo, code):
@@ -47,7 +47,7 @@ class Test_database:
 		   "'gren': ('Grenadine', False), 'mmix': ('Margarita Mix', True), 'mate': ('Mate', False), " \
 		   "'pine': ('Pineapple Juice', False), 'raspberry': ('Raspberry', False), 'gga': ('Ginger Ale', False), " \
 		   "'cocos': ('Cocos', False), 'mango': ('Mango Juice', False), 'lms': ('Limettensaft', False), " \
-		   "'coin': ('Cointreau', True), 'lime': ('Lime', False), 'gibe': ('Ginger Beer', False), 'abcd': ('Abcdefg', True)}" == str(ing)
+		   "'coin': ('Cointreau', True), 'lime': ('Lime', False), 'gibe': ('Ginger Beer', False), 'lemon': ('Lemon Juice', False), 'abcd': ('Abcdefg', True)}" == str(ing)
 
 	def test_deleteIIngredient(self):
 		self.dbhelper.database.delete_Ingredient("gin")
@@ -57,7 +57,7 @@ class Test_database:
 			   "'gren': ('Grenadine', False), 'mmix': ('Margarita Mix', True), 'mate': ('Mate', False), " \
 			   "'pine': ('Pineapple Juice', False), 'raspberry': ('Raspberry', False), 'gga': ('Ginger Ale', False), " \
 			   "'cocos': ('Cocos', False), 'mango': ('Mango Juice', False), 'lms': ('Limettensaft', False), " \
-			   "'coin': ('Cointreau', True), 'lime': ('Lime', False), 'gibe': ('Ginger Beer', False)}" == str(ing)
+			   "'coin': ('Cointreau', True), 'lime': ('Lime', False), 'gibe': ('Ginger Beer', False), 'lemon': ('Lemon Juice', False)}" == str(ing)
 
 	def test_GetIngredients(self):
 		ing = self.dbhelper.database.get_AllIngredients()
@@ -72,7 +72,7 @@ class Test_database:
 			   "'gren': ('Grenadine', False), 'mmix': ('Margarita Mix', True), 'mate': ('Mate', False), " \
 			   "'pine': ('Pineapple Juice', False), 'raspberry': ('Raspberry', False), 'gga': ('Ginger Ale', False), " \
 			   "'cocos': ('Cocos', False), 'mango': ('Mango Juice', False), 'lms': ('Limettensaft', False), " \
-			   "'coin': ('Cointreau', True), 'lime': ('Lime', False), 'gibe': ('Ginger Beer', False)}" == str(ing)
+			   "'coin': ('Cointreau', True), 'lime': ('Lime', False), 'gibe': ('Ginger Beer', False), 'lemon': ('Lemon Juice', False)}" == str(ing)
 
 	def test_count_up_ingredient(self):
 		self.dbhelper.database.countUpIngredient("Gin", 200)

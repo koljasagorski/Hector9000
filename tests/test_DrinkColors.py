@@ -8,7 +8,7 @@ from Hector9000.HectorController import HectorController
 
 
 def test_every_drink_has_its_own_strong_colour():
-    colors = [drinks.color_of(d) for d in drinks.drink_list]
+    colors = [drinks.color_of(d) for d in {d["name"]: d for d in drinks.drink_list}.values()]
     assert all(colors) and len(set(colors)) == len(colors)
     for c in colors:
         assert max(webcolors.hex_to_rgb(c)) >= 200, c
