@@ -114,6 +114,13 @@ def test_waits_for_green_ci_and_a_quiet_moment(pi, why):
     assert pi.head("backend") == old and "stop hector-kiosk" not in (pi.fake / "calls").read_text()
 
 
+def test_the_bell_of_the_idle_party_does_not_hold_back_an_update(pi):
+    new = pi.push("backend", "file", "new\n")
+    pi.set(journal="Server: on_message: Hector9000/Hardware/ping,b'3'\nServer: ping 3 times\n")
+    code, out = pi.run()
+    assert code == 0 and pi.head("backend") == new, out
+
+
 def test_a_version_that_breaks_a_service_is_rolled_back_and_not_tried_again(pi):
     old = pi.head("webui")
     pi.push("webui", "broken-hector-server", "")

@@ -170,13 +170,17 @@ CALM_EFFECTS = {
 class LEDEngine:
 
     def __init__(self, count=15, base=5, brightness=0.5, idle_after=300.0,
-                 column_reversed=False, rng=None, now=0.0, party_after=0.0):
+                 column_reversed=False, rng=None, now=0.0, party_after=0.0,
+                 bell_minutes=None, bell_hours=2.0):
         self.count = int(count)
         self.base = max(0, min(int(base), self.count))
         self.brightness = max(0.0, min(1.0, float(brightness)))
         self.idle_after = float(idle_after)      # dim after this time without a touch, 0 = never
         self.party_after = float(party_after)    # random party after this time, 0 = never
-        self.calm = False                        # no blinking
+        self.bell_minutes = sorted(float(m) for m in bell_minutes or ())  # [min, max], empty = never
+        self.bell_hours = float(bell_hours)      # silent this long after the last touch
+        self._bell_at = None
+        self.calm = False                        # no blinking, no bell
         self.standby = False
         self.column_reversed = bool(column_reversed)
         self.rng = rng or random.Random()
@@ -303,6 +307,20 @@ class LEDEngine:
         """Nobody has touched the display for a while: attract people."""
         return self.party_after > 0 and self.ambient != "off" and not self.is_idle(now) \
             and now - self.last_activity > self.party_after
+
+    def bell_due(self, now):
+        """True when the bell should ring: now and then during the party, never during a drink
+        or cleaning, and not all night long in an empty room."""
+        if not self.bell_minutes or self.bell_minutes[0] <= 0 or self.event or self.calm \
+                or not self.is_party(now) or now - self.last_activity > self.bell_hours * 3600:
+            self._bell_at = None
+            return False
+        due = self._bell_at is not None and now >= self._bell_at
+        if due or self._bell_at is None:
+            self._bell_at = now + 60 * self.rng.uniform(self.bell_minutes[0], self.bell_minutes[-1])
+        if due:
+            self._party_fx, self._party_until = "flash", now + 4.0
+        return due
 
     def _party_frame(self, now):
         effects = CALM_EFFECTS if self.calm else PARTY_EFFECTS

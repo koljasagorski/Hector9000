@@ -76,7 +76,9 @@ busy() {   # a drink, or cleaning/open valves (those show only in the log of the
     [ "$(live_state)" != dosing ] || return 0
     # a server that keeps crashing also writes a log; that must not block the update that repairs it
     if systemctl is-active --quiet hector-server && [ "$(restarts hector-server)" = 0 ]; then
-        [ -z "$(journalctl -u hector-server --since "$1" -o cat --no-pager -q 2>/dev/null)" ] || return 0
+        # the bell also rings when nobody is there (LED party), that is no reason to wait
+        [ -z "$(journalctl -u hector-server --since "$1" -o cat --no-pager -q 2>/dev/null \
+            | grep -vE '^Server: (on_message: Hector9000/Hardware/ping,|ping )')" ] || return 0
     fi
     return 1
 }

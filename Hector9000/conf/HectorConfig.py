@@ -59,6 +59,8 @@ config = {
         "column_reversed": False,  # True if the column's first LED is at the top
         "brightness": 0.5,        # 0..1, caps power draw and glare
         "party_after_seconds": 30,  # random party after no touch (0 = never)
+        "bell_minutes": [5, 15],  # the bell rings now and then during that party ([] = never)
+        "bell_hours": 2,          # ... until this long after the last touch
         "idle_minutes": 0         # dim after no touch, ends the party (0 = never)
     },
     "mqtt": {

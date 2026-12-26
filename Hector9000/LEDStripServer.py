@@ -84,6 +84,8 @@ def main():
         brightness=cfg.get("brightness", 0.5),
         idle_after=cfg.get("idle_minutes", 0) * 60,
         party_after=cfg.get("party_after_seconds", 30),
+        bell_minutes=cfg.get("bell_minutes"),
+        bell_hours=cfg.get("bell_hours", 2),
         column_reversed=cfg.get("column_reversed", False),
         now=time.monotonic(),
     )
@@ -114,6 +116,10 @@ def main():
         start = time.monotonic()
         with lock:
             frame = engine.frame(start)
+            ring = engine.bell_due(start)
+        if ring:
+            log("ringing the bell")
+            client.publish("Hector9000/ring", "1")   # the controller moves the finger
         try:
             output.show(frame)
         except Exception as e:  # keep running, e.g. on a transient SPI/PWM error

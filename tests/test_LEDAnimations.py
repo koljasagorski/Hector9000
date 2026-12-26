@@ -198,3 +198,29 @@ def test_flashing_stays_below_three_changes_per_second():
     palette = [la.hex_to_rgb(c) for c in la.PARTY]
     frames = [la.fx_flash(i / 100, 45, palette) for i in range(1000)]
     assert sum(a != b for a, b in zip(frames, frames[1:])) / 10 < 3
+
+
+def rings(e, start, end, step=5):
+    return [t for t in range(start, end, step) if e.frame(t) and e.bell_due(t)]
+
+
+def test_the_bell_rings_now_and_then_while_nobody_is_there():
+    e = engine(idle_after=0, party_after=30, bell_minutes=[5, 15], bell_hours=2)
+    times = rings(e, 0, 5 * 3600)
+    gaps = [b - a for a, b in zip([30] + times, times)]
+    assert 8 <= len(times) <= 24 and times[-1] <= 2 * 3600
+    assert all(5 * 60 <= g <= 15 * 60 + 10 for g in gaps) and len(set(gaps)) > 3
+    e.handle("Hector9000/LEDStrip/activity", "1", 5 * 3600)      # somebody is back
+    assert rings(e, 5 * 3600, 6 * 3600)
+
+
+def test_no_bell_when_it_would_disturb():
+    for topic, payload in (("LEDStrip/calm", "1"), ("LEDStrip/ambient", "off"), ("LEDStrip/standby", "")):
+        e = engine(idle_after=0, party_after=30, bell_minutes=[5, 15])
+        e.handle("Hector9000/" + topic, payload, 0)
+        assert not rings(e, 0, 7200), topic
+    e = engine(idle_after=0, party_after=30, bell_minutes=[1, 2])
+    e.handle("Hector9000/cleanMe", "true", 0)
+    assert not rings(e, 0, 890) and rings(e, 890, 1800)
+    for off in (None, [], [0, 0]):
+        assert not rings(engine(idle_after=0, party_after=30, bell_minutes=off), 0, 3600)
