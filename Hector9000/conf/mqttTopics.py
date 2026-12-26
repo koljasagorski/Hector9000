@@ -5,10 +5,12 @@ class APITopics:
     get_servo = "get_servo"
     get_allservos = "get_allservos"
     set_servo = "set_servo"
+    get_positions = "get_positions"     # which bottle is on which position (1..12)
     light_on = "light_on"
     light_off = "light_off"
     ring = "ring"
     doseDrink = "doseDrink"
+    abort = "abort"                     # stop pouring at once, any payload, never retained
     cleanMe = "cleanMe"
     dryMe = "dryMe"
     openAllValves = "openAllValves"
@@ -29,7 +31,8 @@ class HardwareTopics:
     pump_stop = "pump_stop"
     valve_open = "valve_open"
     valve_close = "valve_close"
-    valve_dose = "valve_dose"
+    drink_start = "drink_start"         # payload: unique id, comes back on /return
+    valve_dose = "valve_dose"           # index,amount,timeout[,seq]
     all_valve_open = "all_valve_open"
     all_valve_close = "all_valve_close"
     finger = "finger"

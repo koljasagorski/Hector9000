@@ -1,0 +1,219 @@
+"""Drinks from the order to the end: the real HectorServer (simulated hardware) and the real
+HectorController as processes, this test plays the UI. Needs an MQTT broker on localhost:1883."""
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+import paho.mqtt.client as mqtt
+import pytest
+
+from Hector9000.conf import drinks
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SERVER = [sys.executable, os.path.join(ROOT, "Hector9000", "HectorServer.py")]
+# as HectorController.py, but it notices a dead server sooner and knows a drink with 11 ingredients
+CONTROLLER = [sys.executable, "-c", """
+from Hector9000 import HectorController, HectorRemote
+from Hector9000.conf import drinks
+HectorRemote.HectorRemote.SILENCE_S = 2.0
+drinks.available_drinks.append(
+    {"name": "Long", "recipe": [("ingr", code, 3) for code in drinks.available_ingredients[:11]]})
+HectorController.main()"""]
+LONG = len(drinks.available_drinks) + 1
+NUMBER, DRINK = next((i, d) for i, d in enumerate(drinks.available_drinks, 1)
+                     if [s[0] for s in d["recipe"]] == ["ingr"] * 3 and d["recipe"][0][2] >= 40)
+ML = [s[2] for s in DRINK["recipe"]]
+
+
+class UI:
+    """Knows every message in the order in which it came."""
+
+    def __init__(self):
+        self.seen, self.changed = [], threading.Condition()
+        self.client = mqtt.Client()
+        self.client.on_message = self._on_message
+        self.client.connect("localhost")
+        self.client.subscribe("Hector9000/#", qos=1)
+        self.client.loop_start()
+
+    def _on_message(self, client, userdata, msg):
+        with self.changed:
+            self.seen.append((msg.topic[len("Hector9000/"):], msg.payload.decode(), time.monotonic()))
+            self.changed.notify_all()
+
+    def send(self, topic, payload="1"):
+        self.client.publish("Hector9000/" + topic, payload, qos=1)
+
+    def all(self, topic):
+        with self.changed:
+            return [p for t, p, _ in self.seen if t == topic]
+
+    def steps(self, *phases):
+        steps = [json.loads(p) for p in self.all("event/step")]
+        return [s for s in steps if s["phase"] in phases] if phases else steps
+
+    def wait(self, condition, seconds, what):
+        with self.changed:
+            assert self.changed.wait_for(condition, seconds), "%s missing, got %s" % (what, self.seen[-12:])
+
+    def order(self, number=NUMBER):
+        with self.changed:
+            self.seen.clear()
+        self.send("doseDrink", str(number))
+
+    def done(self, seconds=12):
+        self.wait(lambda: self.all("event/dose_done"), seconds, "dose_done")
+        return json.loads(self.all("event/dose_done")[0])
+
+    def abort_like_the_ui(self):
+        """Every 500 ms until "aborted" or "end". Returns the time of the first message."""
+        start = time.monotonic()
+        while not self.steps("aborted", "end"):
+            assert time.monotonic() - start < 10
+            self.send("abort")
+            with self.changed:
+                self.changed.wait_for(lambda: self.steps("aborted", "end"), 0.5)
+        return start
+
+
+@pytest.fixture(scope="module")
+def hector(tmp_path_factory):
+    cwd = tmp_path_factory.mktemp("hector")         # h9k.db is created in the working directory
+    env = dict(os.environ, PYTHONPATH=ROOT, PYTHONUNBUFFERED="1", HECTOR_SIM="1", HECTOR_SIM_SPEED="10")
+    logs = {name: open(str(cwd / name), "w+") for name in ("server.log", "controller.log")}
+    ui = UI()
+    procs = [subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=log, stderr=subprocess.STDOUT)
+             for cmd, log in zip((SERVER, CONTROLLER), logs.values())]
+    ui.server, ui.controller = procs
+    ui.log = lambda name: open(str(cwd / name)).read()
+    try:
+        end = time.monotonic() + 25                 # the server closes all valves first
+        while not (ui.all("Hardware/arm_position/return") and ui.all("get_drinks/return")):
+            assert time.monotonic() < end and not any(p.poll() for p in procs), ui.log("server.log")[-2000:]
+            ui.send("Hardware/arm_position")
+            ui.send("get_drinks")
+            time.sleep(0.2)
+        yield ui
+    finally:
+        for p in procs:
+            p.kill()
+            p.wait()
+        ui.client.loop_stop()
+        for log in logs.values():
+            log.close()
+
+
+def test_a_normal_drink_live(hector):
+    hector.send("abort")                # nothing is running: harmless, also for the next drink
+    time.sleep(0.2)
+    hector.order()
+    done = hector.done()
+    assert done["status"] == "ok" and done["failed"] == [] and hector.all("event/error") == []
+    steps = hector.steps()
+    assert [s["phase"] for s in steps] == ["arm_out"] + ["pour", "poured"] * 3 + ["arm_in", "end"]
+    assert steps[-1]["status"] == "ok" and all(s["steps"] == 3 for s in steps)
+    poured = hector.steps("poured")
+    assert [(s["result"], s["ml"], s["poured_ml"]) for s in poured] == [("ok", ml, ml) for ml in ML]
+    assert all(0 <= s["first_s"] <= s["duration_s"] for s in poured)
+    assert hector.all("doseDrink/return") == [str(NUMBER)]
+    percent = hector.all("doseDrink/progress")
+    assert percent[0] == "0" and percent[-2:] == ["100.0", "end"] and percent.count("end") == 1
+    assert [float(p) for p in percent[:-1]] == sorted(float(p) for p in percent[:-1])
+    # the messages came while it happened, not all together at the end
+    at = {(json.loads(p)["phase"], json.loads(p)["step"]): t for topic, p, t in hector.seen if topic == "event/step"}
+    for n, ml in enumerate(ML, 1):
+        assert at["poured", n] - at["pour", n] > 0.8 * ml / 100
+    longest = ML.index(max(ML)) + 1
+    assert [t for topic, _, t in hector.seen if topic == "Hardware/valve_dose/progress"
+            and at["pour", longest] < t < at["poured", longest] - 0.3]
+    hector.wait(lambda: hector.all("Hardware/ping"), 2, "the bell")
+    assert hector.all("LEDStrip/drinkfinish")
+
+
+def test_abort_in_the_middle_of_an_ingredient_then_the_next_drink_works(hector):
+    longest = ML.index(max(ML)) + 1
+    hector.order()
+    hector.wait(lambda: len(hector.steps("pour")) == longest, 10, "the longest ingredient")
+    hector.wait(lambda: json.loads(hector.all("Hardware/valve_dose/progress")[-1])["target"] == max(ML), 5, "progress")
+    pressed = hector.abort_like_the_ui()
+    returned = [t for topic, p, t in hector.seen if topic == "Hardware/valve_dose/return" and "aborted" in p]
+    assert len(returned) == 1 and returned[0] - pressed < 0.3
+    done = hector.done()
+    assert done["status"] == "aborted" and hector.all("event/error") == []
+    steps = hector.steps()
+    assert [s["phase"] for s in steps[-4:]] == ["poured", "aborted", "arm_in", "end"]
+    assert steps[-1]["status"] == "aborted" and len(hector.steps("pour")) == longest
+    assert steps[-4]["result"] == "aborted" and 0 < steps[-4]["poured_ml"] < max(ML)
+    assert hector.all("doseDrink/progress")[-1] == "end"
+    assert hector.all("Hardware/arm_in") and hector.all("Hardware/light_off")
+    assert not hector.all("Hardware/ping") and not hector.all("LEDStrip/drinkfinish")
+
+    hector.order()
+    hector.send("abort")                # sent before the UI saw the "end": belongs to the last drink ...
+    time.sleep(0.4)
+    hector.send("abort")
+    assert hector.done()["status"] == "ok"
+
+
+def test_abort_between_two_ingredients(hector):
+    time.sleep(1.1)
+    hector.order()
+    hector.wait(lambda: hector.steps("poured"), 10, "the first ingredient")
+    hector.send("abort")                # only once
+    assert hector.done()["status"] == "aborted"
+    poured = hector.steps("poured")
+    # the abort arrived before the second one or in its first moments
+    assert poured[0]["result"] == "ok" and [s["result"] for s in poured[1:]] in ([], ["aborted"])
+    assert [s["phase"] for s in hector.steps()[-3:]] == ["aborted", "arm_in", "end"]
+
+
+def test_abort_in_the_moment_of_the_order_is_not_lost(hector):
+    time.sleep(1.1)                     # a new press, not a repeat of the last one
+    hector.order()
+    hector.send("abort")                # only once, before the drink has started
+    assert hector.done()["status"] == "aborted"
+    assert hector.steps("pour") == [] and not hector.all("Hardware/valve_dose")
+
+
+def test_the_live_status_does_not_stall_in_a_long_drink(hector):
+    """The controller reads no confirmations meanwhile; paho holds back everything from the 21st on."""
+    time.sleep(1.1)
+    hector.order(LONG)
+    assert hector.done()["status"] == "ok" and len(hector.steps("poured")) == 11
+    at = [t for topic, _, t in hector.seen if topic == "event/step"]
+    assert at[-2] - at[-3] > 0.9        # the last drops: one second between the last "poured" and "arm_in"
+
+
+def test_positions_and_bell(hector):
+    hector.seen.clear()
+    hector.send("get_positions")
+    hector.send("ring", "manual")
+    hector.wait(lambda: hector.all("get_positions/return") and hector.all("Hardware/ping"), 3, "answer")
+    positions = json.loads(hector.all("get_positions/return")[0])["positions"]
+    assert [p["position"] for p in positions] == list(range(1, len(drinks.available_ingredients) + 1))
+    assert [p["code"] for p in positions] == drinks.available_ingredients
+    assert [(p["name"], p["alcohol"]) for p in positions] == [
+        tuple(drinks.ingredients[c]) for c in drinks.available_ingredients]
+
+
+def test_the_logs_do_not_grow_with_the_progress(hector):
+    for name in ("server.log", "controller.log"):
+        assert "progress" not in hector.log(name) and "Traceback" not in hector.log(name), name
+
+
+def test_a_server_that_dies_does_not_hang_the_controller(hector):       # the last test: no server afterwards
+    hector.order()
+    hector.wait(lambda: hector.all("Hardware/valve_dose/progress"), 10, "progress")
+    hector.server.send_signal(signal.SIGKILL)
+    killed = time.monotonic()
+    assert hector.done(6)["status"] == "failed" and time.monotonic() - killed < 4
+    assert [s["phase"] for s in hector.steps()[-3:]] == ["poured", "arm_in", "end"]
+    assert hector.steps("poured")[-1]["result"] == "offline"
+    errors = [json.loads(p) for p in hector.all("event/error")]
+    assert len(errors) == 1 and "antwortet nicht" in errors[0]["message"]
+    hector.send("get_drinks")
+    hector.wait(lambda: hector.all("get_drinks/return"), 3, "the controller")

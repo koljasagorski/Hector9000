@@ -270,3 +270,49 @@ def test_the_shipped_bell_rings_every_30_to_240_seconds_and_sometimes_twice():
     twice, normal = [g for g in gaps if g <= 9], [g for g in gaps if g > 9]
     assert len(twice) >= 5 and min(twice) >= 1
     assert len(set(normal)) > 15 and min(normal) >= 29 and max(normal) <= 242
+
+
+RED = (255, 0, 0)
+
+
+def test_an_abort_is_solid_red_for_four_seconds_and_no_party_follows():
+    for topic, payload in (("abort", "1"), ("event/step", '{"phase": "aborted", "drink_id": 1}')):
+        e = engine()
+        e.handle("Hector9000/LEDStrip/dosedrink", "0,0,255", 10)
+        e.handle("Hector9000/doseDrink/progress", "50", 11)
+        e.handle("Hector9000/" + topic, payload, 12)
+        assert e.frame(12) == [RED] * 15                              # at once
+        for late in (("abort", "1"), ("doseDrink/progress", "60"), ("event/step", '{"phase": "aborted"}'),
+                     ("LEDStrip/deselect", ""), ("doseDrink/progress", "end")):
+            e.handle("Hector9000/" + late[0], late[1], 13)
+        assert all(e.frame(12 + i / 10) == [RED] * 15 for i in range(40))    # no blinking, not longer
+        e.frame(16.1)
+        assert e.event is None
+        e.handle("Hector9000/doseDrink/progress", "end", 17)          # the arm took its time
+        assert e.event is None
+        e.handle("Hector9000/LEDStrip/dosedrink", "0,0,255", 20)      # the next drink is normal again
+        e.handle("Hector9000/doseDrink/progress", "end", 30)
+        assert e.event["name"] == "finish"
+
+
+def test_an_abort_with_nothing_to_abort_changes_nothing():
+    e = engine()
+    e.handle("Hector9000/abort", "1", 1)
+    assert e.event is None
+    e.handle("Hector9000/LEDStrip/drinkfinish", "true", 2)
+    e.handle("Hector9000/abort", "1", 3)
+    assert e.event["name"] == "finish"
+    for payload in ("", "[]", "1", '{"phase": 7}'):
+        e.handle("Hector9000/event/step", payload, 4)
+    assert e.event["name"] == "finish"
+
+
+def test_a_failed_drink_is_no_reason_for_a_party():
+    e = engine()
+    e.handle("Hector9000/LEDStrip/dosedrink", "0,0,255", 1)
+    e.handle("Hector9000/event/step", '{"phase": "end", "status": "failed"}', 5)
+    e.handle("Hector9000/doseDrink/progress", "end", 5)
+    assert e.event is None
+    e.handle("Hector9000/event/step", '{"phase": "arm_out"}', 9)
+    e.handle("Hector9000/doseDrink/progress", "0", 9)
+    assert e.event["name"] == "dosing"

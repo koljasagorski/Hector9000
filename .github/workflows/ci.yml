@@ -36,7 +36,7 @@ jobs:
         run: >
           python -m pytest -q
           tests/test_Stats.py tests/test_StatsServer.py tests/test_StatsShare.py tests/test_Notifier.py
-          tests/test_NotifySettings.py tests/test_Watchdog.py tests/test_ControllerEvents.py
+          tests/test_NotifySettings.py tests/test_Watchdog.py tests/test_ControllerEvents.py tests/test_Abort.py
           tests/test_HectorConfig.py tests/test_HectorSystem.py tests/test_DeployLayout.py tests/test_HectorUpdate.py
       - name: Start a local MQTT broker
         run: |
@@ -50,6 +50,7 @@ jobs:
           python -m pytest -q
           tests/test_HectorController.py tests/test_HectorSimulator.py
           tests/test_database.py tests/test_LEDAnimations.py tests/test_DrinkColors.py
+          tests/test_DoseFlow.py
 
   scripts:
     name: Shell scripts, sudoers, web scripts

@@ -104,7 +104,9 @@ def test_installs_a_green_version_once_and_leaves_apt_alone(pi):
 
 
 @pytest.mark.parametrize("why", [
-    {"ci": "failure"}, {"live": "dosing"}, {"journal": "Server: open valve 3"}])
+    {"ci": "failure"}, {"live": "dosing"}, {"journal": "Server: open valve 3"},
+    # a drink, seen only in the log of the server
+    {"live": "unknown", "journal": "Server: on_message: Hector9000/Hardware/valve_dose,b'3,40,30,12'"}])
 def test_waits_for_green_ci_and_a_quiet_moment(pi, why):
     old = pi.head("backend")
     pi.push("backend", "file", "new\n")

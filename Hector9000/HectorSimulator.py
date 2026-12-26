@@ -9,8 +9,10 @@
 # imports
 from __future__ import division
 
-from time import sleep, time
+from time import monotonic, sleep, time
+import os
 import sys
+import threading
 
 from Hector9000.utils import HectorAPI as api
 
@@ -30,6 +32,15 @@ def debugOut(name, value):
     print("=> %s: %d" % (name, value))
 
 
+def speed_from_env():
+    """HECTOR_SIM_SPEED=5: arm and dosing run five times faster (for tests)."""
+    try:
+        speed = float(os.environ.get("HECTOR_SIM_SPEED", 1))
+    except ValueError:
+        return 1.0
+    return speed if 0 < speed <= 1000 else 1.0
+
+
 class HectorSimulator(api.HectorAPI):
 
     def __init__(self, cfg=HectorConfig.config):
@@ -37,6 +48,8 @@ class HectorSimulator(api.HectorAPI):
         print("HectorSimulator")
 
         self.config = cfg
+        self.speed = speed_from_env()
+        self._aborted = threading.Event()   # latch as in HectorHardware
 
         # setup servos (PCA9685)
         self.valveChannels = cfg["pca9685"]["valvechannels"]
@@ -87,7 +100,7 @@ class HectorSimulator(api.HectorAPI):
                 if cback:
                     cback("arm_out", 100)
                 return
-            sleep(.002)
+            sleep(.002 / self.speed)
             if cback:
                 cback("arm_out", i * 100 / self.armNumSteps)
         print("arm is in OUT position (with timeout)")
@@ -97,7 +110,7 @@ class HectorSimulator(api.HectorAPI):
         print("move arm in")
         for i in range(self.armNumSteps, 0, -1):
             self.simulatedArmPos -= 1
-            sleep(.002)
+            sleep(.002 / self.speed)
             if cback and (i % 10 == 0):
                 cback("arm_in", i * 100 / self.armNumSteps)
         print("arm is in IN position")
@@ -151,26 +164,34 @@ class HectorSimulator(api.HectorAPI):
     def valve_close(self, index):
         return self.valve_open(index, 0)
 
-    def valve_dose(
-            self,
-            index,
-            amount,
-            timeout=30,
-            cback=None,
-            progress=(
-                0,
-                100),
-            topic=""):
+    def abort(self):
+        self._aborted.set()
+        self.pump_stop()
+
+    def clear_abort(self):
+        self._aborted.clear()
+
+    def valve_dose(self, index, amount, timeout=30, cback=None):
+        """See HectorAPI. 10 ml per second."""
         print("dose channel %d, amount %d" % (index, amount))
+        if self._aborted.is_set():
+            return api.dose_result("aborted", 0)
         if not self.arm_isInOutPos():
-            return False
-        for i in range(amount):
-            sleep(.1)
-            if cback:
-                cback("valve_dose", i)
+            return api.dose_result("arm", 0)
+        t0 = t_progress = monotonic()
+        first_s, ml = None, 0
+        for ml in range(1, amount + 1):
+            if self._aborted.wait(.1 / self.speed):
+                return api.dose_result("aborted", ml - 1, monotonic() - t0, first_s)
+            now = monotonic()
+            if ml == api.FIRST_G:
+                first_s = now - t0
+            if cback and now - t_progress >= .5:
+                t_progress = now
+                cback(ml, now - t0)
         if cback:
-            cback(progress[0] + progress[1])
-        return False
+            cback(ml, monotonic() - t0)
+        return api.dose_result("ok", ml, monotonic() - t0, first_s)
 
     def finger(self, pos=0):
         print("finger")

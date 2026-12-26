@@ -4,7 +4,18 @@ from Hector9000 import HectorController as HC
 
 from tests.helpers import h9kTestHelper
 
-Controller = HC.HectorController()
+Controller = None
+
+
+def setup_module():
+    global Controller
+    Controller = HC.HectorController()
+
+
+def teardown_module():
+    # its MQTT client would throw out the one of the controller in test_DoseFlow (same id), and vice versa
+    Controller.hector.client.disconnect()
+    Controller.hector.client.loop_stop()
 
 
 class Test_Controller:
