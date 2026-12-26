@@ -60,7 +60,7 @@ config = {
         "brightness": 0.5,        # 0..1, caps power draw and glare
         "party_after_seconds": 30,  # random party after no touch (0 = never)
         "bell_seconds": [30, 240],  # the bell rings now and then during that party ([] = never)
-        "bell_hours": 2,          # ... until this long after the last touch
+        "bell_hours": 0,  # stop ringing this long after the last touch (0 = never stop)
         "idle_minutes": 0         # dim after no touch, ends the party (0 = never)
     },
     "mqtt": {

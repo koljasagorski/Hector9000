@@ -214,6 +214,13 @@ def test_the_bell_rings_now_and_then_while_nobody_is_there():
     assert rings(e, 5 * 3600, 6 * 3600)
 
 
+def test_the_shipped_bell_rings_all_night():
+    from Hector9000.conf.HectorConfig import config
+    cfg = config["ws2812"]
+    e = engine(idle_after=0, party_after=30, bell_seconds=cfg["bell_seconds"], bell_hours=cfg["bell_hours"])
+    assert len(rings(e, 11 * 3600, 12 * 3600)) > 10
+
+
 def test_no_bell_when_it_would_disturb():
     for topic, payload in (("LEDStrip/calm", "1"), ("LEDStrip/ambient", "off"), ("LEDStrip/standby", "")):
         e = engine(idle_after=0, party_after=30, bell_seconds=[300, 900])

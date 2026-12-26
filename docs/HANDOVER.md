@@ -158,8 +158,8 @@ nur im Container (`debian:bookworm`, arm64), als System des Images im Container 
   das Gerät aus; die WebUI zeigt den Zeiger nur, solange eine echte Maus bewegt wird.
 * **LED:** Der Streifen hat 45 LEDs je Strang (15 unten, 30 oben, zwei Stränge parallel). Eingestellt auf dem Gerät in `/etc/hector9000/config.json`
   (`{"ws2812": {"count": 45, "base": 15}}`), im Repo stehen weiter 15/5. Farbe je Getränk: `"color"` in `conf/drinks.py`. Ist das Getränk fertig, läuft
-  20 s Party; nach `party_after_seconds` (30) ohne Berührung Zufalls-Party, dabei läutet alle `bell_seconds` (30 bis 240, zufällig, manchmal gleich zweimal) die Glocke, höchstens `bell_hours` (2)
-  nach der letzten Berührung. `LEDStrip/calm` = `1` (Knopf in der UI, retained) schaltet alles Blinken und das Läuten ab.
+  20 s Party; nach `party_after_seconds` (30) ohne Berührung Zufalls-Party, dabei läutet alle `bell_seconds` (30 bis 240, zufällig, manchmal gleich zweimal) die Glocke, auch die ganze Nacht
+  (`bell_hours` 0; ein Wert > 0 beendet das so viele Stunden nach der letzten Berührung). `LEDStrip/calm` = `1` (Knopf in der UI, retained) schaltet alles Blinken und das Läuten ab.
   Blinken bleibt absichtlich unter 3 Wechseln pro Sekunde (Epilepsie).
 * **Getränke-Statistik live in der Nextcloud:** `HECTOR_SHARE_URL` in `/etc/hector9000/hector.env` (nur auf dem Gerät; wer den Link hat, kann schreiben)
   -> `utils/StatsShare.py`, Details in [`stats.md`](stats.md). Aufzeichnung übersteht Stromausfall (`synchronous=FULL`) und einen Neustart des Dienstes

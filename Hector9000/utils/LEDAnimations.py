@@ -363,9 +363,10 @@ class LEDEngine:
 
     def bell_due(self, now):
         """True when the bell should ring: now and then during the party, never during a drink
-        or cleaning, and not all night long in an empty room."""
+        or cleaning, and at most bell_hours after the last touch (0 = all night long)."""
         if not self.bell_seconds or self.bell_seconds[0] <= 0 or self.event or self.calm \
-                or not self.is_party(now) or now - self.last_activity > self.bell_hours * 3600:
+                or not self.is_party(now) \
+                or 0 < self.bell_hours * 3600 < now - self.last_activity:
             self._bell_at = None
             return False
         due = self._bell_at is not None and now >= self._bell_at
