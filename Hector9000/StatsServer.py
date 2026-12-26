@@ -46,6 +46,7 @@ import ipaddress
 import json
 import os
 import secrets
+import signal
 import socket
 import sqlite3
 import sys
@@ -75,7 +76,8 @@ STATS_CACHE_S = 5
 LOGIN_FAILS = 5              # per minute and address, then 429
 GLOBAL_LOGIN_FAILS = 20      # per minute over all addresses, then 429 for strangers
 TRUST_S = 3600               # an address that logged in successfully is exempt from the global limit this long
-MQTT_CHECK_S = 300          # how often to look whether the MQTT broker answers on the LAN address
+MQTT_CHECK_S = 300          # how often to look at what changes rarely: is the MQTT broker reachable on
+                            # the LAN address, which versions are installed, did a service crash
 MAX_CONNECTIONS = 32         # simultaneous HTTP requests, more get a 503
 REQUEST_DEADLINE = 30        # seconds for one whole request, however slowly it is sent
 MIN_PASSWORD_LENGTH = 12
@@ -193,6 +195,8 @@ class StatsApp:
         self.clock = clock
         self.web_dir = web_dir
         self._cache = (0, None)
+        self._stats_lock = threading.Lock()
+        self._stats_cost = 0.0                # seconds the last computation of the statistics took
         self._fails = {}
         self._fails_all = []
         self._trusted = {}                    # ip -> time of its last successful login
@@ -201,6 +205,9 @@ class StatsApp:
         self.synced = None
         self.mqtt_exposed = None          # None = not checked, [] = only local, [ports] = reachable from the network
         self._mqtt_checked = 0.0
+        self.versions = None
+        self.share = None                     # utils/StatsShare.py, if there is one
+        self._raw = None                      # health at the last sample
         self.last_health = {}
         self.expected_processes = None
         self.watchdog = None
@@ -284,13 +291,26 @@ class StatsApp:
         return {"uptime_s": h.get("uptime"), "cpu_temp_c": h.get("cpu_temp"),
                 "load1": h.get("load1"), "mem_pct": h.get("mem_pct"), "disk_pct": h.get("disk_pct")}
 
-    def public_stats(self, now=None):
-        now = self.clock() if now is None else now
+    def _cached(self, now):
+        """The last statistics if they are still good. Thousands of drinks take the Pi seconds: at most
+        a twentieth of its time goes into this."""
         stamp, data = self._cache
-        if data is None or now - stamp > STATS_CACHE_S:
-            data = self.store.public_stats(now, health=self.machine_public())
-            self._cache = (now, data)
-        out = dict(data)
+        return data if 0 <= now - stamp <= max(STATS_CACHE_S, 20 * self._stats_cost) else None
+
+    def public_stats(self, now=None, fresh=False):
+        now = self.clock() if now is None else now
+        data = None if fresh else self._cached(now)
+        # one computation at a time: whoever comes meanwhile gets the numbers from before
+        if data is None and self._stats_lock.acquire(blocking=fresh or self._cache[1] is None):
+            try:
+                data = None if fresh else self._cached(now)
+                if data is None:
+                    begin = time.perf_counter()
+                    data = self.store.public_stats(now, health=self.machine_public())
+                    self._cache, self._stats_cost = (now, data), time.perf_counter() - begin
+            finally:
+                self._stats_lock.release()
+        out = dict(data or self._cache[1])
         out["live"] = dict(self.recorder.live)
         out["clock"] = {"server_time": now, "synced": self.synced}
         return out
@@ -311,12 +331,14 @@ class StatsApp:
             "health": dict(h, throttle_reasons=SystemHealth.throttle_reasons(h.get("throttled"))),
             "ips": SystemHealth.ip_addresses(),
             "mqtt_exposed": self.mqtt_exposed,
-            "versions": {"backend": SystemHealth.git_revision(self.backend_dir),
-                         "webui": SystemHealth.git_revision(self.webui_dir)},
+            "versions": self.versions or self._check_versions(now),
+            "share": self.share and self.share.status(),
             "clock": {"server_time": now, "synced": self.synced},
             "errors": self.store.recent_errors(100),
             "events": self.store.recent_events(100),
             "doses": self.store.recent_doses(50),
+            "pours": self.store.recent_pours(60),
+            "ui": self.store.recent_ui(60),
             "bottles": self.store.bottle_levels(now, known),
             "samples": samples,
             "notifier": self.notifier.status(),
@@ -531,14 +553,66 @@ class StatsApp:
         self.last_health = h
         self.synced = SystemHealth.clock_synced()
         self.processes = SystemHealth.running_processes() if self.expected_processes else None
+        booted = self._new_boot(h.get("boot_id"), now)
         if now - self._mqtt_checked >= MQTT_CHECK_S:
             self._mqtt_checked = now
             self.mqtt_exposed = SystemHealth.mqtt_exposure()
+            self._check_versions(now)
+            self._check_restarts(now, booted)
+        # the kernel counts since the boot, stored is what came since the last sample
+        before = self._raw or ({"net_rx": 0, "net_tx": 0, "sd_bytes": 0, "throttled": 0} if booted else {})
+        self._raw = h
+        moved = {}
+        for key in ("net_rx", "net_tx", "sd_bytes"):
+            new, old = h.get(key), before.get(key)
+            moved[key] = None if new is None or old is None else new - old if new >= old else new
         self.store.add_sample(now, h.get("cpu_temp"), h.get("load1"), h.get("mem_pct"),
-                              h.get("disk_pct"), h.get("throttled"), h.get("uptime"))
+                              h.get("disk_pct"), h.get("throttled"), h.get("uptime"), wifi_dbm=h.get("wifi_dbm"),
+                              cpu_mhz=h.get("cpu_mhz"), core_v=h.get("core_v"), mem_free_mb=h.get("mem_free_mb"),
+                              problems=SystemHealth.throttle_problems(h.get("throttled"), before.get("throttled")), **moved)
         if self.watchdog:
             self.watchdog.check(h, self.processes,
                                 self.store.bottle_levels(now, self.bottle_names()), now)
+
+
+    def _new_boot(self, boot_id, now):
+        if not boot_id or boot_id == self.store.get_meta("boot_id"):
+            return False
+        with self.store.tx():
+            self.store.add_event(now, "power_on")
+            self.store.set_meta("boot_id", boot_id)
+        return True
+
+    def _check_versions(self, now):
+        """Which commits are running and since when; a change is an event."""
+        self.versions = {}
+        for name, path in (("backend", self.backend_dir), ("webui", self.webui_dir)):
+            found = SystemHealth.git_revision(path)
+            if found:
+                rev, _, since = self.store.get_meta("version_" + name, "").partition(" ")
+                if rev != found["rev"]:
+                    with self.store.tx():
+                        self.store.set_meta("version_" + name, "%s %d" % (found["rev"], now))
+                        if rev:
+                            self.store.add_event(now, "update", "%s %s -> %s" % (name, rev, found["rev"]))
+                    since = str(int(now))
+                found["since"] = int(since)
+            self.versions[name] = found
+        return self.versions
+
+    def _check_restarts(self, now, booted):
+        found = SystemHealth.unit_restarts()
+        if found is None:
+            return
+        known = json.loads(self.store.get_meta("unit_restarts", "null"))
+        if known == found:
+            return
+        for unit, n in found.items() if known is not None or booted else ():
+            before = 0 if booted else known.get(unit, 0)
+            new = n - before if n >= before else n         # started by hand in between: counts from 0 again
+            if new:
+                self.store.count(now, "restart:" + unit, new)
+        self.store.set_meta("unit_restarts", json.dumps(found))
 
 
 class LimitedHTTPServer(ThreadingHTTPServer):
@@ -697,10 +771,12 @@ def start_share(app, env=None):
     if not link:
         return None
     try:
-        share = StatsShare(app.store, app.public_stats, link, env.get("HECTOR_SHARE_PASSWORD", ""), log=log)
+        share = StatsShare(app.store, lambda: app.public_stats(fresh=True), link,
+                           env.get("HECTOR_SHARE_PASSWORD", ""), log=log)
     except ValueError as e:
         log("WARNING: statistics are not uploaded: %s" % e)
         return None
+    app.share = share
     threading.Thread(target=share.run, name="share", daemon=True).start()
     return share
 
@@ -734,6 +810,14 @@ def main(argv=None):
     threading.Thread(target=server.serve_forever, name="http", daemon=True).start()
     log("listening on port %d" % port)
 
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        upkeep(app)
+    finally:
+        app.store.flush()          # taps on the display that still wait for a commit
+
+
+def upkeep(app):
     last_sample = last_prune = 0.0
     while True:
         now = time.time()

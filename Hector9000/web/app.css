@@ -75,7 +75,9 @@ header.top h1 small { display: block; font-size: 20px; color: var(--accent); let
 .card { border: 4px solid var(--accent); padding: 14px 16px 16px; margin: 18px 0; }
 .card > h2 { margin: -4px 0 10px; font-size: 32px; color: var(--accent); }
 .card > h2 .sub { font-size: 16px; color: var(--fg); opacity: .7; font-family: var(--font-body); margin-left: 8px; }
+.card h3 { margin: 14px 0 4px; font-size: 22px; line-height: 1.1; }
 .grid { display: grid; gap: 14px; }
+.grid > * { min-width: 0; }          /* a wide table scrolls in its card instead of widening the page */
 .cols-2 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
 .cols-3 { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
 
@@ -141,6 +143,7 @@ table.t td { padding: 6px 8px 6px 0; border-bottom: 1px solid color-mix(in srgb,
 table.t tr.acked td { opacity: .5; }
 .scroll { overflow-x: auto; }
 .pill { display: inline-block; padding: 0 8px; font-size: 12px; background: var(--accent); color: var(--on-accent); text-transform: uppercase; letter-spacing: .05em; }
+table.t th { white-space: nowrap; }
 .pill.warning, .pill.partial, .pill.aborted { background: var(--warn); color: var(--on-sev); }
 .pill.error, .pill.critical, .pill.failed { background: var(--bad); color: var(--on-sev); }
 .pill.muted, .pill.info { background: var(--muted); color: var(--on-muted); }

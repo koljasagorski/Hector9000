@@ -24,7 +24,7 @@ Die öffentliche Seite zeigt **keine** Fehlertexte, IP-Adressen oder Systemdetai
 
 Im schlanken OS startet `deploy/systemd/hector-stats.service` den Dienst, als eigener Systembenutzer `hector-stats`
 (keine Gruppen außer `video`, kein sudo, Sandbox: `ProtectSystem=strict`, nur `/var/lib/hector9000/stats` beschreibbar,
-`NoNewPrivileges`, keine Capabilities). Der Dienst **startet keine anderen Programme**: Neustart, „Kiosk beenden“ und „Uhr
+`NoNewPrivileges`, keine Capabilities). Der Dienst ruft nur zum Lesen andere Programme auf (`vcgencmd`, `git`, `systemctl show`): Neustart, „Kiosk beenden“ und „Uhr
 stellen“ gehen als MQTT-Nachricht an den Controller. Auf dem alten Pi
 (`start.sh` darf nicht angefasst werden) gibt es dafür eine eigene Unit, siehe
 [HANDOVER.md](HANDOVER.md) und [`deploy/sd-update/README.md`](../deploy/sd-update/README.md).
@@ -54,28 +54,71 @@ Das erzeugte Admin-Passwort steht in `admin_password`. Es gehört **nicht** ins 
 
 | Datei | Inhalt |
 |---|---|
-| `getraenke.csv` | jedes Getränk: Beginn, Ende, Status, Menge, Dauer, Zutaten, was nicht dosiert wurde |
-| `zutaten.csv` | jede ausgeschenkte Zutat mit Menge |
+| `getraenke.csv` | jedes Getränk: Beginn, Ende, Status, gemessene Menge, Dauer, Zutaten, was nicht dosiert wurde; hinten: Zeit bis zur ersten Zutat, wo und wann abgebrochen |
+| `zapfungen.csv` | jede einzelne Zapfung: Platz, Soll, Ist, Dauer, erster Tropfen, Ergebnis |
+| `zutaten.csv` | was je Getränk aus welcher Flasche kam |
+| `tage.csv` | eine Zeile je Tag: Getränke, Menge, Zapfungen, Bedienung, Doom, Laufzeit, Temperatur, WLAN, Störungen, … |
+| `messwerte.csv` | Zustand des Pi je volle Stunde (Mittel und Spitzen, 30 Tage) |
+| `ereignisse.csv` | Starts, Reinigungen, Updates, Doom und die Bedienung des Displays |
+| `stoerungen.csv` | Zeit, Quelle und Stufe jeder Störung; den Text nur bei Dosierfehlern, alles andere bleibt auf dem Gerät |
 | `statistik.json` | dieselben Zahlen wie `/api/stats` |
-| `Readme.md` | Zusammenfassung mit Rangliste; Nextcloud zeigt sie über der Dateiliste |
+| `Readme.md` | Zusammenfassung: Rangliste, zuletzt, Flaschen, Abende, Meilensteine, Display; Nextcloud zeigt sie über der Dateiliste |
 
-Geschrieben wird 2 s nach Beginn und Ende jedes Getränks und sonst alle 15 Minuten (`utils/StatsShare.py`). Das Original bleibt `stats.db`: ohne Netz
-geht nichts verloren, der nächste Abgleich (jede Minute ein Versuch) enthält alles. Beginnt die Datenbank neu (neue SD-Karte), werden vorhandene Listen in
-`archiv-<Zeit>-…` umbenannt statt überschrieben. Die CSV-Dateien haben Semikolon und BOM, Excel öffnet sie direkt.
+Geschrieben wird 2 s nach Beginn und Ende jedes Getränks und nach jeder Zapfung (`utils/StatsShare.py`), aber nur Dateien, deren Inhalt neu ist.
+Ohne Getränk gibt es alle 15 Minuten ein Lebenszeichen (`Readme.md`, `statistik.json` und was sich sonst geändert hat), einmal am Tag geht alles neu
+hinauf. Dauert ein Abgleich lange (sehr viele Zeilen, langsames Netz), pausiert er danach viermal so lange. Das Original bleibt `stats.db`: ohne Netz
+geht nichts verloren, der nächste Abgleich (jede Minute ein Versuch) enthält alles. Ein defekter Datensatz wird zu einer Zeile „defekter Eintrag“, eine
+Datei, die sich nicht bauen lässt oder in der Cloud gerade geöffnet ist, hält die anderen nicht auf. Beginnt die Datenbank neu (neue SD-Karte), werden
+vorhandene Listen in `archiv-<Zeit>-…` umbenannt statt überschrieben. Die CSV-Dateien haben Semikolon und BOM, Excel öffnet sie direkt.
+Ob der Abgleich klappt, steht im Dashboard unter „System“, der Link selbst nirgends.
 
 ## Was aufgezeichnet wird
 
-Der Controller sendet zu jedem Getränk Ereignisse (`Hector9000/event/dose`, `dose_done`,
-`error`, `doom`) und einen Online-Status (`Hector9000/status/<dienst>`, retained, mit Last Will).
-Der Recorder kennt auch den alten Controller (`doseDrink`, `progress end`). Daraus entstehen unter
-anderem: Getränke gesamt/heute/gestern, Sessions, Rekorde, Dosierzeiten, Verbrauch je Zutat,
-Verteilung nach Stunde/Wochentag (Heatmap), 60 Tage / 12 Wochen / 24 Stunden, Wartung
-(Reinigen/Trocknen), Fehlerzähler, Doom-Spielzeit, Maschinenzustand.
+| Was | Woher | Tabelle | bleibt |
+|---|---|---|---|
+| jedes Getränk: Beginn, Ende, Status, Menge, Dauer, Plan, Zeit bis zur ersten Zutat, bei Abbruch Zutat und Sekunde | `event/dose`, `event/dose_done` | `doses` | 20 000 |
+| jede Zapfung: Schritt, Platz, Soll, Ist (Waage), Dauer, erster Tropfen, Ergebnis | `event/step` (`poured`) | `pours` | 100 000 |
+| was aus den Flaschen kam | berechnet am Ende des Getränks | `ingredient_use` | 100 000 |
+| Störungen | `event/error` | `errors` | 5 000, 1 Jahr |
+| Start, Einschalten, Reinigen, Trocknen, Ventile, Doom, Updates, Admin-Aktionen | MQTT und der Dienst selbst | `events` | 5 000, 1 Jahr |
+| Bedienung des Displays: gestartet, geweckt, Getränk angesehen, zurück, bestellt (mit Bedenkzeit), abgebrochen, geblättert, Sprache, Farbschema, LED-Modus, ohne Blinken, Einstellungen, falsches Kennwort, Glocke | `event/ui` | `ui_events` | 20 000 |
+| Glocke von Hand oder Party | `Hector9000/ring` | nur Zähler | immer |
+| jede Minute: Temperatur, Last, Speicher, Karte, Drosselung | `/proc`, `/sys`, `vcgencmd` | `samples` | 30 Tage |
+| jede Minute: WLAN-Signal, Netzverkehr, auf die SD-Karte geschriebene Bytes, CPU-Takt, Kernspannung, freier Speicher | `/proc`, `/sys`, `vcgencmd` | `vitals` | 30 Tage |
+| Zähler je Tag und Art (Getränke, ml je Zutat, Zapfungen, Ereignisse, Störungen, Bedienung je Stunde, Laufzeit, Unterspannung, Abstürze von Diensten, …) | alles oben | `counters` | immer |
 
+**Keine Personendaten:** Vom Display kommen nur bekannte Aktionen mit höchstens 100 Zeichen (Name des Getränks, gewählte Einstellung). Was jemand eintippt,
+wird nicht übertragen und nicht gespeichert, auch kein falsches Kennwort.
+
+* **Gemessen statt geplant:** Gebucht wird, was die Waage gesehen hat, auch bei Abbruch und Zeitlimit. Hat die Waage nichts gemeldet, zählt eine
+  gelungene Zapfung mit der geplanten Menge, jede andere mit 0. Ohne `event/step` (alter Controller) gilt wie früher der Plan, aber nur für fertige Getränke.
+* **Abgebrochene Getränke** zählen nicht als ausgeschenkt, ihre Menge aber als Verbrauch.
+* **Stromausfall:** Jede Zapfung ist sofort fest auf der Karte (`synchronous=FULL`). Bedienungen des Displays sammeln sich höchstens 15 s im Speicher (oder
+  bis zum nächsten Getränk), damit nicht jeder Tipp auf die Karte schreibt; beim Beenden des Dienstes werden sie gesichert.
+* **Was der Pi nicht sagt, bleibt leer** („–“), es wird kein Wert erfunden. Netz und Karte zählen nur, solange der Dienst läuft.
+* **Umbenannte Getränke:** Aus „Moscow Mule“ wurde „Kiew Mule“. Alte Zeilen behalten ihren Namen in der Datenbank (und im CSV-Export des Dashboards),
+  angezeigt und gezählt werden sie unter dem neuen (`RENAMED` in `utils/StatsStore.py`).
+* **Update und Rückweg:** Eine ältere `stats.db` wird beim Start ohne Verlust ergänzt, auch wenn der Strom dabei ausfällt. Eine ältere Version des
+  Dienstes kann mit der neuen Datei weiterarbeiten. Die Tageszähler werden bei jedem Start aus den Zeilen nachgezählt, die größere Zahl gilt.
+
+## Was daraus berechnet wird
+
+`utils/StatsInsights.py` (reine Funktionen) und `StatsStore.public_stats()`; fehlt die Grundlage, steht dort `null`.
+
+* **Getränke:** gesamt/heute/gestern, Rekorde, Meilensteine, Runden und Abende, Heatmap Stunde × Wochentag, 60 Tage / 12 Wochen / 24 Stunden, was auf was
+  folgt, Pausen, längste Trockenzeit
+* **Je Getränk:** angesehen gegen bestellt, Bedenkzeit, Dauer, Zeit bis zur ersten Zutat, Abbruchquote
+* **Je Flasche:** Fluss (ml/s) und Trend, erster Tropfen, Genauigkeit, Zeitlimits, Hinweis „wohl leer“, „wohl verstopft“ oder „fast leer oder verstopft“;
+  Verbrauch pro Tag, Rest in ml, Drinks, aktiven Tagen und Stunden
+* **Abbrüche:** von Hand oder durch Stromausfall, nach wie vielen Sekunden, bei welcher Zutat
+* **Display:** Besuche, Bedienungen je Stunde, Sprache, Farbschema, LED-Modus, Glocke
+* **Maschine:** Laufzeit, Anteil eingeschaltet, Minuten mit Unterspannung, Höchsttemperatur, WLAN, MB pro Tag auf die Karte, Updates, Abstürze
 * Die **Alkohol-Schätzung** beruht auf einer groben ABV-Tabelle und ist nur eine Schätzung.
 * **Flaschenfüllstände** sind erst nach „Aufgefüllt“ im Admin-Bereich bekannt (Standard 700 ml);
-  vorher zeigt das Dashboard keine Zahl, die es nicht wissen kann.
+  vorher zeigt das Dashboard keine Zahl, die es nicht wissen kann. Auch die Hinweise zu den Flaschen sind Schätzungen aus den letzten Zapfungen.
 * Die Erfolgsquote zählt nur beendete Dosierungen. Hängende Dosierungen werden nach 150 s abgebrochen.
+
+Bei sehr vielen Getränken wird die Statistik seltener neu berechnet (höchstens ein Zwanzigstel der Zeit), die Seite zeigt so lange die letzten Zahlen.
 
 ## Admin-Dashboard
 
@@ -112,9 +155,9 @@ Normal ist „nur lokal“. Läuft der Dienst ohne Netzwerkadresse, steht dort �
   oder zu großes `Content-Length` wird mit `400`/`413` abgelehnt). Die systemd-Unit setzt zusätzlich `MemoryMax`,
   `TasksMax` und `LimitNOFILE`.
 * **Obergrenzen gegen Fluten über MQTT** (der Broker ist auf dem alten Pi anonym): Pro Minute werden höchstens 40
-  Dosierungen, 60 Fehler und 120 sonstige Ereignisse aufgezeichnet. Die Tabellen behalten höchstens die neuesten
-  20 000 Dosierungen, 100 000 Zutatenzeilen, 5 000 Fehler und 5 000 Ereignisse (stündliches Aufräumen); bei normaler
-  Nutzung wird das nie erreicht. Die Statistikseite zeigt dann die letzten 20 000 Drinks.
+  Dosierungen, 300 Schritte, 60 Fehler, 240 Bedienungen, 30 Glockenzeichen und 120 sonstige Ereignisse aufgezeichnet. Die Tabellen
+  behalten nur die neuesten Zeilen (siehe oben, stündliches Aufräumen); bei normaler
+  Nutzung wird das nie erreicht. Die Statistikseite zeigt dann die letzten 20 000 Drinks, die Tageszähler bleiben vollständig.
 * **Matrix-Token im Dashboard:** wird in `notify.json` (`0600`) abgelegt, ist nur schreibbar (kommt nie zurück in den
   Browser, nicht in `/api/admin/overview`, nicht in den Verlauf), ist an den eingetragenen Homeserver gebunden (andere
   Adresse = Token neu eingeben) und wird bei Eingabe über Klartext-HTTP mitgelesen, wenn jemand
@@ -132,7 +175,7 @@ Normal ist „nur lokal“. Läuft der Dienst ohne Netzwerkadresse, steht dort �
 
 ## Tests
 
-    python -m pytest tests/test_Stats.py tests/test_StatsServer.py tests/test_Notifier.py \
+    python -m pytest tests/test_Stats.py tests/test_StatsServer.py tests/test_StatsShare.py tests/test_Notifier.py \
         tests/test_NotifySettings.py tests/test_Watchdog.py tests/test_ControllerEvents.py tests/test_HectorConfig.py \
         tests/test_HectorSystem.py tests/test_DeployLayout.py
 

@@ -128,6 +128,27 @@
     };
     H.empty = function (text) { return H.h("div", { class: "empty", text: text || "Noch keine Daten" }); };
 
+    // table: heads = texts, rows = [[cell, ...]] with texts or elements; scrolls sideways on a phone
+    H.table = function (heads, rows) {
+        return H.h("div", { class: "scroll" }, H.h("table", { class: "t" }, [
+            H.h("tr", {}, heads.map(function (t) { return H.h("th", { text: t }); }))
+        ].concat(rows.map(function (r) { return H.h("tr", {}, r.map(function (c) { return H.h("td", {}, c); })); }))));
+    };
+    H.pill = function (text, cls) { return H.h("span", { class: "pill " + (cls || ""), text: text }); };
+
+    // what the machine is doing: "Tschunk · Rum (1/2)"
+    H.liveText = function (live) {
+        if (!live || live.state !== "dosing") return "Bereit";
+        var s = live.step, now = live.progress + " %";
+        if (s) {
+            now = { arm_out: "Arm fährt aus", arm_in: "Arm fährt ein", aborted: "abgebrochen", end: "fertig" }[s.phase] ||
+                (s.name || "") + (s.step ? " (" + s.step + "/" + (s.steps || "?") + ")" : "");
+        }
+        return live.drink + " · " + now;
+    };
+    H.HINTS = { empty: "wohl leer", clogged: "wohl verstopft", slow: "fast leer oder verstopft" };
+    H.signed = function (n, unit) { return n === null || n === undefined ? "–" : (n > 0 ? "+" : "") + H.num(n, 1) + unit; };
+
     // horizontal ranking bars: rows = [{label, value, text, alc}]
     H.hbars = function (rows, max) {
         max = max || Math.max.apply(null, rows.map(function (r) { return r.value; }).concat([1]));
