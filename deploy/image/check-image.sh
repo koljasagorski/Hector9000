@@ -191,12 +191,13 @@ WANTS="$W/etc/systemd/system"
 for u in hector-server hector-controller hector-led hector-stats hector-kiosk; do
     [ -L "$WANTS/hector.target.wants/$u.service" ] && ok "$u enabled (hector.target)" || fail "$u not enabled"
 done
+[ -L "$WANTS/timers.target.wants/hector-update.timer" ] && ok "hector-update.timer enabled" || fail "hector-update.timer not enabled"
 [ -L "$WANTS/multi-user.target.wants/hector.target" ] && ok "hector.target enabled" || fail "hector.target not enabled"
 [ -L "$WANTS/multi-user.target.wants/hector-firstboot.service" ] && ok "hector-firstboot enabled" || fail "hector-firstboot not enabled"
 { [ -e "$WANTS/multi-user.target.wants/mosquitto.service" ] || [ -e "$W/etc/rc2.d/S01mosquitto" ] || [ -e "$W/etc/systemd/system/mosquitto.service" ] || [ -L "$W/etc/systemd/system/multi-user.target.wants/mosquitto.service" ]; } \
     && ok "mosquitto enabled" || warn "could not see mosquitto enabled (Debian enables it by package default)"
 REPO="$W/opt/hector9000/backend"
-for f in "$REPO"/deploy/systemd/*.service "$REPO"/deploy/systemd/*.target; do
+for f in "$REPO"/deploy/systemd/*.service "$REPO"/deploy/systemd/*.target "$REPO"/deploy/systemd/*.timer; do
     cmp -s "$f" "$WANTS/$(basename "$f")" && ok "unit $(basename "$f") equals the repository's" || fail "unit $(basename "$f") differs from deploy/systemd"
 done
 cmp -s "$REPO/deploy/image/hector-firstboot.service" "$WANTS/hector-firstboot.service" && ok "unit hector-firstboot.service" || fail "hector-firstboot.service differs"

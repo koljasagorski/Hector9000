@@ -21,6 +21,7 @@
 #                       (refuses unless /var/lib/hector9000 is its own mount)
 #   --image             building a disk image (chroot): no running systemd needed,
 #                       units are only enabled, nothing is started or restarted
+#   --no-upgrade        install missing packages, leave installed ones at their version
 #   --skip-apt          do not run apt-get (packages already installed)
 #   --skip-venv         do not (re)build the Python virtualenv
 #   --no-systemd        copy the unit files but never call systemctl
@@ -57,6 +58,7 @@ OVERLAYFS=0
 IMAGE=0
 START=0
 SKIP_APT=0
+APT_ARGS=()
 SKIP_VENV=0
 CHANGED_MOSQUITTO=0
 
@@ -139,6 +141,7 @@ while [ "$#" -gt 0 ]; do
         --overlayfs)     OVERLAYFS=1 ;;
         --image)         IMAGE=1; USE_SYSTEMD=1 ;;
         --skip-apt)      SKIP_APT=1 ;;
+        --no-upgrade)    APT_ARGS=(--no-upgrade) ;;
         --skip-venv)     SKIP_VENV=1 ;;
         --no-systemd)    USE_SYSTEMD=0 ;;
         --dry-run)       DRY_RUN=1 ;;
@@ -192,7 +195,7 @@ else
     else
         PACKAGES+=(chromium-browser)
     fi
-    run env DEBIAN_FRONTEND=noninteractive apt-get install -y "${PACKAGES[@]}"
+    run env DEBIAN_FRONTEND=noninteractive apt-get install -y "${APT_ARGS[@]}" "${PACKAGES[@]}"
 fi
 
 # ------------------------------------------------------- 2. interfaces I2C/SPI
@@ -315,6 +318,8 @@ if [ "$SKIP_VENV" = 1 ]; then
     log "Python virtualenv: skipped (--skip-venv)"
 else
     log "Python virtualenv ${PREFIX}/venv"
+    # Wi-Fi with dead IPv6 is common; pip then waits for a timeout on every connection
+    ensure_line /etc/gai.conf "precedence ::ffff:0:0/96  100"
     [ -f "$REQUIREMENTS" ] || die "requirements file not found: $REQUIREMENTS"
     VENV="${PREFIX}/venv"
     STAMP="${VENV}/.requirements.sha256"
@@ -340,6 +345,7 @@ log "Install files"
 install_file "${DEPLOY}/hector-maint"         /usr/local/bin/hector-maint         0755 || true
 install_file "${DEPLOY}/hector-kiosk-session" /usr/local/bin/hector-kiosk-session 0755 || true
 install_file "${DEPLOY}/hector-overlay"       /usr/local/sbin/hector-overlay      0755 || true
+install_file "${DEPLOY}/hector-update"        /usr/local/sbin/hector-update       0755 || true
 
 # the journal may not grow without limit on a small card
 run mkdir -p /etc/systemd/journald.conf.d
@@ -354,7 +360,7 @@ if [ "$IMAGE" = 1 ]; then
     install_file "${DEPLOY}/image/userconfig-hector.conf"   /etc/systemd/system/userconfig.service.d/10-hector.conf 0644 || true
 fi
 
-for unit in "${DEPLOY}"/systemd/*.service "${DEPLOY}"/systemd/*.target; do
+for unit in "${DEPLOY}"/systemd/*.service "${DEPLOY}"/systemd/*.target "${DEPLOY}"/systemd/*.timer; do
     install_file "$unit" "/etc/systemd/system/$(basename "$unit")" 0644 || true
 done
 
@@ -379,7 +385,8 @@ if [ "$USE_SYSTEMD" = 1 ]; then
     if [ "$IMAGE" = 0 ]; then run systemctl daemon-reload; fi
     run systemctl enable mosquitto.service
     run systemctl enable hector.target hector-server.service hector-controller.service \
-        hector-led.service hector-stats.service hector-kiosk.service
+        hector-led.service hector-stats.service hector-kiosk.service hector-update.timer
+    if [ "$IMAGE" = 0 ]; then run systemctl restart hector-update.timer; fi
     if [ "$IMAGE" = 1 ]; then run systemctl enable hector-firstboot.service; fi
     if [ "$IMAGE" = 1 ]; then
         info "image build: nothing is started or restarted"

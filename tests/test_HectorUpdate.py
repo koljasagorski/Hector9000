@@ -1,0 +1,161 @@
+"""deploy/hector-update against local git repositories, with stand-ins for systemctl, curl & co."""
+import os
+import shutil
+import subprocess
+
+import pytest
+
+SCRIPT = os.path.join(os.path.dirname(__file__), "..", "deploy", "hector-update")
+pytestmark = pytest.mark.skipif(not shutil.which("flock"), reason="needs Linux tools (flock)")
+
+FAKES = {
+    "id": 'echo 0',
+    # a unit is down while the installed WebUI contains a file named "broken-<unit>"
+    "systemctl": '''echo "$*" >> "$FAKE/calls"
+case "$1" in
+    is-active) [ "$3" != hector-maint ] && [ ! -e "$HECTOR_PREFIX/webui/broken-$3" ] ;;
+    is-failed) false ;;
+    show) echo 0 ;;
+esac''',
+    "curl": '''case "$*" in
+    *api/stats*) echo "{\\"live\\": {\\"state\\": \\"$(cat "$FAKE/live")\\"}}" ;;
+    *) url="${@: -1}"; sha="${url##*head_sha=}"; sha="${sha%%&*}"
+       echo "{\\"workflow_runs\\": [{\\"head_sha\\": \\"$sha\\", \\"conclusion\\": \\"$(cat "$FAKE/ci")\\"}]}" ;;
+esac''',
+    "journalctl": 'cat "$FAKE/journal"',
+    "mosquitto_sub": 'echo drinks',
+    "mosquitto_pub": 'true',
+}
+PROVISION = 'PACKAGES=(git)\necho "$*" >> "$FAKE/provision"\n[ ! -e "$HECTOR_PREFIX/backend/bad-provision" ]\n'
+
+
+class Pi:
+    def __init__(self, tmp):
+        self.tmp, self.fake, self.state = tmp, tmp / "fake", tmp / "state"
+        (tmp / "bin").mkdir()
+        self.fake.mkdir()
+        for name, body in FAKES.items():
+            f = tmp / "bin" / name
+            f.write_text("#!/usr/bin/env bash\n" + body + "\n")
+            f.chmod(0o755)
+        self.set(live="idle", ci="success", journal="", calls="", provision="")
+        self.env = dict(
+            os.environ, PATH="%s:%s" % (tmp / "bin", os.environ["PATH"]), FAKE=str(self.fake),
+            HECTOR_PREFIX=str(tmp / "opt"), HECTOR_UPDATE_CONF=str(tmp / "update.conf"),
+            HECTOR_UPDATE_STATE=str(self.state), HECTOR_UPDATE_LOCK=str(tmp / "lock"),
+            HECTOR_UPDATE_SETTLE="0", HECTOR_UPDATE_SAMPLE="0", HECTOR_UPDATE_MIN_FREE_MB="1",
+            GIT_CONFIG_GLOBAL=str(tmp / "gitconfig"), GIT_CONFIG_NOSYSTEM="1")
+        (tmp / "gitconfig").write_text(
+            '[user]\nname=t\nemail=t@example.org\n[url "%s/"]\ninsteadOf=https://github.com/\n' % (tmp / "hub"))
+        for name in ("backend", "webui"):
+            src = tmp / "hub" / "x" / name
+            src.mkdir(parents=True)
+            self.git(src, "init", "-q", "-b", "master")
+            if name == "backend":
+                (src / "deploy").mkdir()
+                (src / "deploy" / "provision.sh").write_text(PROVISION)
+            self.push(name, "file", "old\n")
+            self.git(tmp, "clone", "-q", "https://github.com/x/" + name, str(tmp / "opt" / name))
+            self.git(tmp / "opt" / name, "checkout", "-q", "-b", "feature/old")
+
+    def set(self, **files):
+        for name, text in files.items():
+            (self.fake / name).write_text(text)
+
+    def git(self, cwd, *args):
+        return subprocess.run(("git",) + args, cwd=str(cwd), env=self.env, check=True,
+                              stdout=subprocess.PIPE, universal_newlines=True).stdout.strip()
+
+    def push(self, repo, name, text):
+        src = self.tmp / "hub" / "x" / repo
+        (src / name).write_text(text)
+        self.git(src, "add", "-A")
+        self.git(src, "commit", "-q", "-m", name)
+        return self.git(src, "rev-parse", "HEAD")
+
+    def head(self, repo):
+        return self.git(self.tmp / "opt" / repo, "rev-parse", "HEAD")
+
+    def run(self, *args):
+        p = subprocess.run(["bash", SCRIPT] + list(args), env=self.env, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
+        return p.returncode, p.stdout
+
+    def kiosk_is_back(self):
+        calls = (self.fake / "calls").read_text().splitlines()
+        return "start hector-kiosk" in calls[calls.index("stop hector-kiosk"):]
+
+
+@pytest.fixture
+def pi(tmp_path):
+    return Pi(tmp_path)
+
+
+def test_installs_a_green_version_once_and_leaves_apt_alone(pi):
+    b, w = pi.push("backend", "file", "new\n"), pi.push("webui", "file", "new\n")
+    code, out = pi.run()
+    assert code == 0, out
+    assert (pi.head("backend"), pi.head("webui")) == (b, w)
+    assert (pi.state / "deployed").read_text().split() == [b, w]
+    assert (pi.fake / "provision").read_text() == "--skip-apt\n"
+    assert pi.kiosk_is_back()
+    assert "up to date" in pi.run()[1]
+    assert (pi.fake / "provision").read_text() == "--skip-apt\n"
+
+
+@pytest.mark.parametrize("why", [
+    {"ci": "failure"}, {"live": "dosing"}, {"journal": "Server: open valve 3"}])
+def test_waits_for_green_ci_and_a_quiet_moment(pi, why):
+    old = pi.head("backend")
+    pi.push("backend", "file", "new\n")
+    pi.set(**why)
+    code, out = pi.run()
+    assert code == 0 and "trying again later" in out
+    assert pi.head("backend") == old and "stop hector-kiosk" not in (pi.fake / "calls").read_text()
+
+
+def test_a_version_that_breaks_a_service_is_rolled_back_and_not_tried_again(pi):
+    old = pi.head("webui")
+    pi.push("webui", "broken-hector-server", "")
+    code, out = pi.run()
+    assert code == 1 and "REJECTED" in out and "hector-server" in out
+    assert pi.head("webui") == old and pi.kiosk_is_back()
+    assert "failed before" in pi.run()[1]
+    fixed = pi.git(pi.tmp / "hub" / "x" / "webui", "rm", "-q", "broken-hector-server") or pi.push("webui", "file", "ok\n")
+    assert pi.run()[0] == 0 and pi.head("webui") == fixed
+
+
+def test_a_service_that_was_broken_before_does_not_block_the_update(pi):
+    (pi.tmp / "opt" / "webui" / "broken-hector-led").write_text("")   # untracked: stays broken
+    new = pi.push("backend", "file", "new\n")
+    code, out = pi.run()
+    assert code == 0, out
+    assert pi.head("backend") == new
+
+
+def test_failed_installation_restores_local_edits_and_gives_up_after_three_tries(pi):
+    old = pi.head("backend")
+    edited = pi.tmp / "opt" / "backend" / "file"
+    edited.write_text("edited on the Pi\n")
+    pi.push("backend", "bad-provision", "")
+    for _ in range(3):
+        assert pi.run()[0] == 1
+        assert pi.head("backend") == old and edited.read_text() == "edited on the Pi\n"
+    assert "failed before" in pi.run()[1]
+
+
+def test_local_edits_are_kept_as_a_patch(pi):
+    (pi.tmp / "opt" / "webui" / "file").write_text("edited on the Pi\n")
+    pi.push("webui", "file", "new\n")
+    assert pi.run()[0] == 0
+    patch, = (pi.state / "local-edits").glob("*/webui.patch")
+    assert "+edited on the Pi" in patch.read_text()
+
+
+def test_switch_and_check_do_not_change_anything(pi):
+    old = pi.head("backend")
+    pi.push("backend", "file", "new\n")
+    assert "ready to install" in pi.run("--check")[1]
+    (pi.tmp / "update.conf").write_text("AUTO_UPDATE=0\n")
+    assert "switched off" in pi.run()[1]
+    assert pi.head("backend") == old

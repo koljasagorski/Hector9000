@@ -30,6 +30,7 @@ Es gibt zwei Wege zum gleichen Ergebnis:
 | `hector-maint` (Textmenü auf tty1, wenn der Kiosk gestoppt ist) | `hector-maint.service` | `hector` |
 | `hector-firstboot` (nur im Image: Datenpartition vergrößern, Ordner anlegen, Imager-Einstellungen anwenden) | `hector-firstboot.service` | `root` (einmalig) |
 | `hector-overlay` (Schreibschutz der Systempartition an/aus) | `/usr/local/sbin/hector-overlay` | `root` (per sudo vom Wartungsmenü) |
+| `hector-update` (Auto-Update von GitHub, alle 15 Minuten) | `hector-update.timer`, `/usr/local/sbin/hector-update` | `root` |
 | Ziel, das alles bündelt | `hector.target` | |
 
 Pfade: Backend `/opt/hector9000/backend`, WebUI `/opt/hector9000/webui` (beide sind
@@ -93,7 +94,7 @@ systemd-journal`) und `hector-stats` (keine Gruppen außer `video` für `vcgencm
 sudoers-Regeln (vorher mit `visudo -cf` geprüft), `/etc/hector9000/hector.env` aus der Vorlage.
 
 Optionen: `--backend-dir`, `--webui-dir` (vorhandene Checkouts), `--webui-repo`/`--webui-branch`
-(falls das WebUI geklont werden soll), `--requirements`, `--skip-apt`, `--skip-venv`, `--start`,
+(falls das WebUI geklont werden soll), `--requirements`, `--skip-apt`, `--no-upgrade` (fehlende Pakete installieren, vorhandene nicht aktualisieren), `--skip-venv`, `--start`,
 `--overlayfs`, `--image` (beim Bauen eines Images im chroot: Units nur aktivieren, nichts starten), `--no-systemd`, `--dry-run`. `provision.sh --help` zeigt alles.
 
 Das WebUI wird von `koljasagorski/Hector9000WebUI` (Branch `feature/congress-design`) geklont,
@@ -140,6 +141,46 @@ in `hector.env` würde das überschreiben (`EnvironmentFile=` gewinnt gegen `Env
 Echte Werte gehören nur in diese Datei auf dem Pi, **nie** ins Repository (`hector.env.example` ist nur die Vorlage).
 Nach Änderungen: `sudo systemctl restart hector-stats`. Die Datei kann nur `root` und die Gruppe `hector` lesen; der Statistikdienst
 (`hector-stats`) bekommt die Werte von systemd (`EnvironmentFile=`), nicht durch eigenes Lesen.
+
+### Auto-Update
+
+`hector-update.timer` schaut 4 Minuten nach dem Start und dann alle 15 Minuten nach, ob der Branch `master` von Backend oder WebUI
+auf GitHub neuer ist. Installiert wird nur, wenn
+
+- die CI (`ci.yml`) **genau dieses Commits** in beiden Repos grün ist,
+- kein Getränk läuft und der Hardware-Server seit 3 Minuten nichts getan hat (Reinigen, offene Ventile),
+- das Wartungsmenü nicht offen und der Schreibschutz (`hector-overlay`) aus ist.
+
+Ablauf: lokale Änderungen als Patch nach `/var/lib/hector-update/local-edits/` sichern, Kiosk stoppen, beide Repos auf den neuen Commit
+setzen, `provision.sh` (apt nur bei geänderter Paketliste, nie Upgrades), Dienste neu starten (**der Arm fährt dabei einmal**).
+Danach muss alles wieder laufen, was vorher lief (Dienste ohne Neustart-Schleife, Getränkeliste per MQTT). Sonst kommt der alte Stand zurück
+und die Version wird nicht noch einmal versucht. Schlägt schon die Installation fehl (Netz, Platz), gibt es drei Versuche.
+
+```bash
+hector-update --status                  # installierter Stand, letztes Ereignis, abgelehnte Versionen
+sudo hector-update --check              # nur nachsehen
+sudo hector-update                      # sofort statt beim nächsten Timer
+sudo hector-update --retry              # abgelehnte Version doch noch einmal versuchen
+journalctl -u hector-update             # Protokoll
+```
+
+Einstellungen (alle optional) in `/etc/hector9000/update.conf`: `AUTO_UPDATE=0` (aus), `BRANCH=master`, `REQUIRE_CI=1`.
+
+> **Jeder Push auf `master` landet auf dem Gerät, mit root-Rechten.** Unfertiges gehört auf `feature/…`-Branches. Das GitHub-Konto
+> braucht 2-Faktor-Anmeldung.
+
+### Kennwort für das Einstellungsmenü
+
+Optional, in `/etc/hector9000/display.conf` (dort steht auch `ROTATE=180`). Es liegt nur der Hash auf dem Gerät, das Kennwort in
+**Kleinbuchstaben und Ziffern**:
+
+```bash
+read -rs PW; printf 'SETTINGS_SHA256=%s\n' "$(printf %s "$PW" | sha256sum | cut -d' ' -f1)" | sudo tee -a /etc/hector9000/display.conf
+sudo systemctl restart hector-kiosk
+```
+
+Zeile löschen = kein Kennwort. Ein ungültiger Wert lässt das Menü gesperrt. Das hält Gäste vom Menü fern, mehr nicht: Ein kurzes Kennwort
+ist aus dem Hash schnell erraten, und der versteckte Ausstieg aus dem Vollbild (5-mal in die Ecke tippen) fragt nicht danach.
 
 ### 5. Starten
 

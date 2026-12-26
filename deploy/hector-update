@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+#
+# Hector9000 auto updater. Installed to /usr/local/sbin, started by hector-update.timer.
+#
+#   sudo hector-update            look for a new version and install it (what the timer does)
+#   sudo hector-update --check    only say whether there is one
+#   sudo hector-update --retry    forget rejected versions, then update
+#        hector-update --status   what is installed, what happened last
+#
+# Follows one branch (default master) of the backend and the WebUI repository. A new version is
+# installed only if
+#   - the CI workflow (ci.yml) of exactly this commit is green on GitHub,
+#   - no drink is being made and the hardware server has been quiet for a few minutes,
+#   - nobody is in the maintenance menu and the read-only root (hector-overlay) is off.
+# Local edits in the checkouts are saved as a patch first. Afterwards every service that worked
+# before must work again, otherwise the old version comes back and the new one is not tried again.
+#
+# Settings: /etc/hector9000/update.conf (KEY=VALUE, parsed, never executed), all optional:
+#   AUTO_UPDATE=1   0 switches the timer runs off (a run by hand with --retry still works)
+#   BRANCH=master
+#   REQUIRE_CI=1
+#
+set -euo pipefail
+
+PREFIX="${HECTOR_PREFIX:-/opt/hector9000}"
+CONF="${HECTOR_UPDATE_CONF:-/etc/hector9000/update.conf}"
+STATE="${HECTOR_UPDATE_STATE:-/var/lib/hector-update}"
+LOCK="${HECTOR_UPDATE_LOCK:-/run/hector-update.lock}"
+API="${HECTOR_UPDATE_API:-https://api.github.com}"
+STATS_URL="${HECTOR_STATS_URL:-http://127.0.0.1:8080/api/stats}"
+SETTLE="${HECTOR_UPDATE_SETTLE:-45}"      # seconds the services get to come up (the arm homes first)
+SAMPLE="${HECTOR_UPDATE_SAMPLE:-15}"      # a crash loop restarts every 3-5 s: must show in this time
+MIN_FREE_MB="${HECTOR_UPDATE_MIN_FREE_MB:-300}"
+MAX_TRIES=3                               # failed installations (network, disk) per version
+REPOS=(backend webui)
+UNITS=(mosquitto hector-server hector-controller hector-led hector-stats hector-kiosk)
+
+export GIT_TERMINAL_PROMPT=0
+
+log()  { echo "[hector-update] $*"; }
+warn() { echo "[hector-update] WARNING: $*" >&2; }
+later() { log "$* - trying again later"; exit 0; }
+
+conf() {   # conf KEY DEFAULT
+    local v=""
+    if [ -r "$CONF" ]; then v="$(sed -n "s/^$1=\([A-Za-z0-9._\/-]*\)[[:space:]]*\$/\1/p" "$CONF" | tail -1)"; fi
+    echo "${v:-$2}"
+}
+
+note() { printf '%s %s\n' "$(date '+%F %T')" "$*" > "${STATE}/last"; log "$*"; }
+
+g() { local r="$1"; shift; git -C "${PREFIX}/${r}" "$@"; }
+
+slug() {   # owner/name of the GitHub repository a checkout comes from
+    g "$1" config --get remote.origin.url | sed -nE 's#^(https://github\.com/|git@github\.com:)([^/]+/[^/]+)$#\2#p' | sed 's/\.git$//'
+}
+
+ci_green() {   # ci_green REPO SHA: newest ci.yml run of this commit on the branch succeeded
+    local s; s="$(slug "$1")"
+    [ -n "$s" ] || return 1
+    curl -fsS -m 20 "${API}/repos/${s}/actions/workflows/ci.yml/runs?head_sha=$2&branch=${BRANCH}&per_page=5" 2>/dev/null \
+        | python3 -c '
+import json, sys
+runs = [r for r in json.load(sys.stdin).get("workflow_runs", []) if r.get("head_sha") == sys.argv[1]]
+sys.exit(0 if runs and runs[0].get("conclusion") == "success" else 1)' "$2" 2>/dev/null
+}
+
+live_state() {
+    curl -fsS -m 5 "$STATS_URL" 2>/dev/null \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["live"]["state"])' 2>/dev/null || echo unknown
+}
+
+restarts() { systemctl show "$1" -p NRestarts --value 2>/dev/null || echo 0; }
+
+busy() {   # a drink, or cleaning/open valves (those show only in the log of the hardware server)
+    [ "$(live_state)" != dosing ] || return 0
+    # a server that keeps crashing also writes a log; that must not block the update that repairs it
+    if systemctl is-active --quiet hector-server && [ "$(restarts hector-server)" = 0 ]; then
+        [ -z "$(journalctl -u hector-server --since "$1" -o cat --no-pager -q 2>/dev/null)" ] || return 0
+    fi
+    return 1
+}
+
+mqtt_answers() {   # the controller delivers the drink list (what the UI waits for in "Loading Drinks")
+    local out; out="$(mktemp)"
+    timeout 12 mosquitto_sub -h 127.0.0.1 -t Hector9000/get_drinks/return -C 1 -W 10 > "$out" 2>/dev/null &
+    local pid=$!
+    sleep 1
+    mosquitto_pub -h 127.0.0.1 -t Hector9000/get_drinks -m true 2>/dev/null || true
+    wait "$pid" || true
+    local ok=1; if [ -s "$out" ]; then ok=0; fi
+    rm -f "$out"
+    return "$ok"
+}
+
+healthy_units() {   # names of everything that works: active and not restarting
+    local u before=() i=0
+    for u in "${UNITS[@]}"; do before+=("$(restarts "$u")"); done
+    sleep "$SAMPLE"
+    for u in "${UNITS[@]}"; do
+        if systemctl is-active --quiet "$u" && [ "$(restarts "$u")" = "${before[$i]}" ]; then echo "$u"; fi
+        i=$((i + 1))
+    done
+    if mqtt_answers; then echo drink-list; fi
+}
+
+packages() { sed -n '/^PACKAGES=(/,/)/p' "${PREFIX}/backend/deploy/provision.sh" 2>/dev/null || true; }
+
+checkout() {   # checkout BACKEND_SHA WEBUI_SHA
+    g backend checkout -q -f -B "$BRANCH" "$1" && g webui checkout -q -f -B "$BRANCH" "$2"
+}
+
+provision() { bash "${PREFIX}/backend/deploy/provision.sh" "$@" < /dev/null; }
+
+save_local_edits() {   # patches go to $1
+    local r
+    mkdir -p "$1"
+    for r in "${REPOS[@]}"; do
+        g "$r" diff --binary HEAD > "$1/${r}.patch"
+        if [ -s "$1/${r}.patch" ]; then warn "local edits in ${r} saved to $1/${r}.patch"; else rm -f "$1/${r}.patch"; fi
+    done
+    rmdir "$1" 2>/dev/null || true
+}
+
+rollback() {   # rollback BACKEND_SHA WEBUI_SHA PATCH_DIR
+    local r
+    warn "going back to ${1:0:7} / ${2:0:7}"
+    systemctl stop hector-kiosk || true
+    checkout "$1" "$2" || warn "checkout of the old version failed"
+    for r in "${REPOS[@]}"; do
+        if [ -s "$3/${r}.patch" ]; then g "$r" apply --binary "$3/${r}.patch" || warn "local edits of ${r} not restored, see $3"; fi
+    done
+    provision --skip-apt || warn "provision.sh of the old version failed"
+    systemctl restart hector.target || true
+}
+
+show_status() {
+    local r
+    for r in "${REPOS[@]}"; do
+        echo "${r}: $(git -c safe.directory="${PREFIX}/${r}" -C "${PREFIX}/${r}" log -1 --format='%h %cd %s' --date=short)"
+    done
+    echo "auto update: $(conf AUTO_UPDATE 1)  branch: ${BRANCH}  CI must be green: $(conf REQUIRE_CI 1)"
+    if [ -r "${STATE}/last" ]; then echo "last event: $(cat "${STATE}/last")"; fi
+    if [ -s "${STATE}/rejected" ]; then echo "rejected (backend webui tries):"; cat "${STATE}/rejected"; fi
+}
+
+main() {
+    local mode="${1:-}" r
+    BRANCH="$(conf BRANCH master)"
+    case "$mode" in
+        ""|--check|--retry) ;;
+        --status) show_status; exit 0 ;;
+        -h|--help) sed -n '3,/^set -euo/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//' -e 's/^#$//'; exit 0 ;;
+        *) echo "unknown option: $mode (see --help)" >&2; exit 2 ;;
+    esac
+    [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo hector-update)" >&2; exit 1; }
+    if [ -z "$mode" ] && [ "$(conf AUTO_UPDATE 1)" != 1 ]; then log "switched off in ${CONF}"; exit 0; fi
+
+    exec 9>"$LOCK"
+    flock -n 9 || { log "already running"; exit 0; }
+    mkdir -p "$STATE"
+    touch "${STATE}/rejected"
+    if grep -q 'overlayroot=' /proc/cmdline 2>/dev/null; then
+        log "read-only root is on, an update would be lost at the next reboot (sudo hector-overlay off)"; exit 0
+    fi
+    if [ "$mode" = --retry ]; then : > "${STATE}/rejected"; fi
+
+    # ---- is there something new? "deployed" is written only after a complete, healthy update, so
+    #      an update that was cut off (power) is done again
+    local old_b old_w new_b new_w deployed tries
+    old_b="$(g backend rev-parse HEAD)"; old_w="$(g webui rev-parse HEAD)"
+    new_b="$(timeout 60 git -C "${PREFIX}/backend" ls-remote origin "refs/heads/${BRANCH}" | cut -f1)" || later "GitHub not reachable"
+    new_w="$(timeout 60 git -C "${PREFIX}/webui" ls-remote origin "refs/heads/${BRANCH}" | cut -f1)" || later "GitHub not reachable"
+    [ -n "$new_b" ] && [ -n "$new_w" ] || later "no branch ${BRANCH} on GitHub"
+    deployed="$(cat "${STATE}/deployed" 2>/dev/null || true)"
+    if [ "$deployed" = "$new_b $new_w" ] && [ "$old_b $old_w" = "$deployed" ]; then log "up to date (${new_b:0:7} / ${new_w:0:7})"; exit 0; fi
+    # go back to the last good version, not to a half installed one
+    if [ -n "$deployed" ]; then old_b="${deployed% *}"; old_w="${deployed#* }"; fi
+
+    log "new version: backend ${old_b:0:7} -> ${new_b:0:7}, webui ${old_w:0:7} -> ${new_w:0:7}"
+    tries="$(awk -v b="$new_b" -v w="$new_w" '$1 == b && $2 == w {n = $3} END {print n + 0}' "${STATE}/rejected")"
+    if [ "$tries" -ge "$MAX_TRIES" ]; then log "this version failed before, waiting for a newer one (or: sudo hector-update --retry)"; exit 0; fi
+    if [ "$(conf REQUIRE_CI 1)" = 1 ]; then
+        ci_green backend "$new_b" || later "CI of backend ${new_b:0:7} is not green (yet)"
+        ci_green webui "$new_w" || later "CI of webui ${new_w:0:7} is not green (yet)"
+    fi
+    if [ "$mode" = --check ]; then log "ready to install"; exit 0; fi
+    [ "$(df -Pm "$PREFIX" | awk 'NR == 2 {print $4}')" -ge "$MIN_FREE_MB" ] || later "less than ${MIN_FREE_MB} MB free"
+
+    # ---- load everything first, then wait for a quiet moment
+    for r in "${REPOS[@]}"; do timeout 900 git -C "${PREFIX}/${r}" fetch -q origin "$BRANCH" || later "download of ${r} failed"; done
+    g backend cat-file -e "${new_b}^{commit}" && g webui cat-file -e "${new_w}^{commit}" || later "commit not in the download"
+    if systemctl is-active --quiet hector-maint; then
+        # a kiosk that FAILED also ends in the menu - then the update may be the cure
+        systemctl is-failed --quiet hector-kiosk || later "maintenance menu is open"
+    fi
+    if busy "-3min"; then later "Hector is busy"; fi
+
+    local good packages_old patches args=(--skip-apt)
+    good="$(healthy_units)"
+    log "working before the update: $(echo "$good" | tr '\n' ' ')"
+    packages_old="$(packages)"
+    patches="${STATE}/local-edits/$(date +%Y%m%d-%H%M%S)"
+    save_local_edits "$patches"
+
+    # from here on nobody can order a drink; whatever happens, the UI comes back at the end
+    trap 'systemctl start hector-kiosk || true' EXIT
+    systemctl stop hector-kiosk || true
+    if busy "-${SAMPLE}s"; then later "Hector is busy"; fi
+
+    # ---- install
+    local ok=1 missing="" u
+    if checkout "$new_b" "$new_w"; then
+        # apt only when the list of packages changed: no surprise upgrades of Chromium & co.
+        if [ "$(packages)" != "$packages_old" ]; then args=(--no-upgrade); fi
+        provision "${args[@]}" || ok=0
+    else
+        ok=0
+    fi
+    if [ "$ok" = 0 ]; then
+        rollback "$old_b" "$old_w" "$patches"
+        echo "$new_b $new_w $((tries + 1))" >> "${STATE}/rejected"
+        note "FAILED to install ${new_b:0:7} / ${new_w:0:7} (try $((tries + 1)) of ${MAX_TRIES}), old version is back"
+        exit 1
+    fi
+    systemctl restart hector.target || true   # the check below decides
+
+    # ---- everything that worked before must work now
+    sleep "$SETTLE"
+    local now; now="$(healthy_units)"
+    for u in $good; do
+        grep -qx -- "$u" <<< "$now" || missing="${missing} ${u}"
+    done
+    if [ -n "$missing" ]; then
+        rollback "$old_b" "$old_w" "$patches"
+        echo "$new_b $new_w $MAX_TRIES" >> "${STATE}/rejected"
+        note "REJECTED ${new_b:0:7} / ${new_w:0:7}: not working after the update:${missing}. Old version is back"
+        exit 1
+    fi
+    echo "$new_b $new_w" > "${STATE}/deployed.new"
+    sync "${STATE}/deployed.new" && mv -f "${STATE}/deployed.new" "${STATE}/deployed"
+    note "updated to backend ${new_b:0:7}, webui ${new_w:0:7}; working: $(echo "$now" | tr '\n' ' ')"
+}
+
+# one line: bash has read the whole file before provision.sh replaces it
+main "$@"; exit

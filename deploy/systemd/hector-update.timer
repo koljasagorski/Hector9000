@@ -1,0 +1,11 @@
+[Unit]
+Description=Hector9000: look for a new version on GitHub every 15 minutes
+Documentation=file:///opt/hector9000/backend/deploy/README.md
+
+[Timer]
+OnBootSec=4min
+OnUnitInactiveSec=15min
+RandomizedDelaySec=1min
+
+[Install]
+WantedBy=timers.target

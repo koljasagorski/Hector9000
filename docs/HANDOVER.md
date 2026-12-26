@@ -146,6 +146,16 @@ nur im Container (`debian:bookworm`, arm64), als System des Images im Container 
 * **Restrisiko, bewusst nicht behoben:** MQTT hat keine Absender-Prüfung. Wer den Broker erreicht (im schlanken OS nur lokale Prozesse), kann „Uhr stellen“ mit
   plausiblem Wert und Neustart auslösen. Zugriffsrechte pro Benutzer bräuchten Zugangsdaten auch im Browser (Websocket 9001).
 
+## 4b. Auto-Update, Kennwort, LED (2026-12-26)
+
+* **Das schlanke Image läuft auf echter Hardware** (Pi 3 Model B, 64-Bit): Server, Controller, Statistik und Kiosk laufen. SSH-Zugang per Schlüssel
+  (Benutzer aus der `access.env` des Betreibers), IP per DHCP; Hostname `hector9000.local`.
+* **Auto-Update:** `deploy/hector-update` + `hector-update.timer`, siehe [`../deploy/README.md`](../deploy/README.md) („Auto-Update“). **`master` ist damit
+  Produktion:** erst auf `feature/…` pushen, CI abwarten, dann nach `master`. Tests: `tests/test_HectorUpdate.py` (braucht Linux, `flock`).
+* **Kennwort für das Einstellungsmenü:** `SETTINGS_SHA256` in `/etc/hector9000/display.conf` -> `hector-kiosk-session` -> `kiosk.sh` -> `?lock=`. Nie ins Repo.
+* **LED-Dienst** stürzte in einer Schleife ab: Adafruit-Blinka 10 braucht `gpiod`, installiert es aber nicht selbst. Steht jetzt in `requirements-bookworm.txt`.
+* **IPv6:** Im WLAN des Geräts ist IPv6 tot, `pip` hing pro Verbindung bis zum Timeout. `provision.sh` bevorzugt deshalb IPv4 (`/etc/gai.conf`).
+
 ## 5. Regeln und Entscheidungen
 
 * **GitHub in beide Richtungen aktuell halten:** zu Beginn `git fetch --prune`, Upstream vergleichen, fremde oder

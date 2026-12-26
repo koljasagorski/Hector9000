@@ -1,0 +1,14 @@
+[Unit]
+Description=Hector9000 auto update (follows GitHub, rolls back if something stops working)
+Documentation=file:///opt/hector9000/backend/deploy/README.md
+After=network-online.target hector.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# root: writes /opt/hector9000, /etc/systemd and restarts services. Whoever may push to the
+# followed branch controls this machine - protect that GitHub account.
+ExecStart=/usr/local/sbin/hector-update
+TimeoutStartSec=60min
+Nice=10
+IOSchedulingClass=idle

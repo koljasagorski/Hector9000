@@ -37,7 +37,7 @@ jobs:
           python -m pytest -q
           tests/test_Stats.py tests/test_StatsServer.py tests/test_Notifier.py
           tests/test_NotifySettings.py tests/test_Watchdog.py tests/test_ControllerEvents.py
-          tests/test_HectorConfig.py tests/test_HectorSystem.py tests/test_DeployLayout.py
+          tests/test_HectorConfig.py tests/test_HectorSystem.py tests/test_DeployLayout.py tests/test_HectorUpdate.py
       - name: Start a local MQTT broker
         run: |
           sudo apt-get update -qq
@@ -58,13 +58,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: bash -n
         run: |
-          for f in deploy/provision.sh deploy/hector-maint deploy/hector-overlay deploy/hector-kiosk-session \
+          for f in deploy/provision.sh deploy/hector-maint deploy/hector-overlay deploy/hector-update deploy/hector-kiosk-session \
                    deploy/migrate-data.sh deploy/image/*.sh deploy/image/hector-firstboot deploy/sd-update/*.sh; do
             bash -n "$f" && echo "ok  $f"
           done
       - name: ShellCheck
         run: |
-          shellcheck -S warning -x deploy/provision.sh deploy/hector-maint deploy/hector-overlay \
+          shellcheck -S warning -x deploy/provision.sh deploy/hector-maint deploy/hector-overlay deploy/hector-update \
             deploy/hector-kiosk-session deploy/migrate-data.sh deploy/image/build-image.sh \
             deploy/image/hector-firstboot deploy/sd-update/build-payload.sh \
             deploy/sd-update/mqtt-guard.sh deploy/sd-update/test-mqtt-guard.sh \
