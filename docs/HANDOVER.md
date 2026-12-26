@@ -264,7 +264,11 @@ das `pkill -f` des Kiosk-Skripts den Test selbst.
    Ton ist aus (`-nosound`; `?sound` schaltet ihn ein). Kosmetik: FRAGS statt ARMS in der Statusleiste und kurz
    „Player 4 left the game“.
 3. **Lauf 2 auswerten, Lauf 3 ausführen** (siehe Abschnitt 4).
-4. **Merge nach `master`** in beiden Repos ist offen.
+4. **Waage auf Hector tot (2026-12-26):** HX711-Daten (Pin 31) liegt dauerhaft auf 0, Takt ist Pin 29. Jede Bestellung endet mit `failed`, es fließt nichts.
+   Strom und Kabel prüfen. Danach erster Ausschank und Abbruch mit Wasser, beides wurde an der echten Maschine noch nie geprüft.
+   Der Pi meldete außerdem mehrfach Unterspannung (`throttled=0x50000`): Netzteil prüfen.
+   `/etc/systemd/system/hector-kiosk.service.d/zz-debug.conf` (Chromium-Debug-Port 9222, nur lokal) stammt nicht aus dem Repository.
+   Der alte Workflow „Hector9000Test" ist auf `master` rot (`setup.py develop` ohne setuptools auf Python 3.13); maßgeblich ist „CI".
 5. **Anonymer MQTT-Broker** auf dem alten Pi (Abschnitt 3).
 6. `requirements.txt` und `setup.py` sind veraltet (siehe `deploy/requirements-bookworm.txt`); die WebUI-Klon-URL im
    Provisionierungsskript zeigt auf `koljasagorski/Hector9000WebUI`, Branch `feature/congress-design`. Ist das Repo privat,
