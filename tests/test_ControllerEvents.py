@@ -191,6 +191,21 @@ def test_no_server_no_pour(controller):
     assert "antwortet nicht" in controller.client.events(Events.TOPIC_ERROR)[0]["message"]
 
 
+@pytest.mark.parametrize("topic, job, times", [("cleanMe", "clean", 12), ("dryMe", "dry", 12),
+                                               ("openAllValves", "all_valve_open", 1)])
+def test_cleaning_begins_like_a_drink_and_only_when_the_server_is_ready(controller, topic, job, times):
+    def calls(hector):
+        controller.hector = hector
+        controller.on_message(None, None, Msg("Hector9000/" + topic, b"true"))
+        return hector.calls
+
+    assert calls(FakeHector()) == ["drink_start"] + [job] * times
+    assert calls(FakeHector(abort_after=0)) == ["drink_start"]
+    assert controller.client.events(Events.TOPIC_ERROR) == []
+    assert calls(FakeHector(server=False)) == ["drink_start"]
+    assert "beschäftigt" in controller.client.events(Events.TOPIC_ERROR)[0]["message"]
+
+
 def test_the_next_drink_waits_until_a_late_abort_of_the_last_one_is_through(controller, monkeypatch):
     slept = []
     monkeypatch.setattr(time, "sleep", slept.append)

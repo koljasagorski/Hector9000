@@ -259,6 +259,8 @@ class HectorController:
         if self.hector.drink_start() is False:
             self.report_error("dosing", "%s: der Hardware-Dienst antwortet nicht" % drink["name"])
             return "failed"
+        if self.hector.is_aborted():
+            return "aborted"
         if self.LED:
             color = drinks.color_of(drink)
             if color:
@@ -297,6 +299,13 @@ class HectorController:
         if failed and len(failed) == len(plan):
             return "failed"
         return "partial" if failed else "ok"
+
+    def _start_maintenance(self, name):
+        """An abort stops cleaning and the like for good, so they begin like a drink: by clearing it."""
+        if self.hector.drink_start() is False:
+            self.report_error("controller", "%s: der Hardware-Dienst ist beschäftigt oder antwortet nicht" % name)
+            return False
+        return not self.hector.is_aborted()
 
     def _do_system_action(self, msg, action):
         ok = self.system.handle(action, retained=bool(getattr(msg, "retain", False)))
@@ -352,16 +361,16 @@ class HectorController:
                 pass
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.cleanMe:
                 # ToDo: Develop proper methode in Server
-                for i in range(12):
-                    self.hector.clean(i)
-                pass
+                if self._start_maintenance("Reinigen"):
+                    for i in range(12):
+                        self.hector.clean(i)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.dryMe:
-                for i in range(12):
-                    self.hector.dry(i)
-                pass
+                if self._start_maintenance("Trocknen"):
+                    for i in range(12):
+                        self.hector.dry(i)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.openAllValves:
-                self.hector.all_valve_open()
-                pass
+                if self._start_maintenance("Ventile öffnen"):
+                    self.hector.all_valve_open()
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.closeAllValves:
                 self.hector.all_valve_close()
                 pass

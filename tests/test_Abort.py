@@ -2,7 +2,9 @@
 HectorRemote; only the Python modules of the GPIO pins, servos and MQTT are replaced. No broker."""
 import importlib
 import json
+import os
 import random
+import signal
 import sys
 import threading
 import time
@@ -358,6 +360,7 @@ def test_a_dead_i2c_bus_stops_the_pump_and_the_next_abort_tries_again(rig, hw):
             raise OSError("Remote I/O error")
 
     rig.before_write = before_write
+    hw.CLOSE_S = 0.1
     hw.pump_start()
     hw.valve_open(5)
     with pytest.raises(OSError):
@@ -366,6 +369,89 @@ def test_a_dead_i2c_bus_stops_the_pump_and_the_next_abort_tries_again(rig, hw):
     broken.clear()
     hw.abort()                                      # the UI repeats it every 500 ms
     assert rig.dry
+
+
+def fail_to_close(rig, seconds=None):
+    """The I2C bus fails with every closing from the first one on, for some time or until down.clear()."""
+    down, first = threading.Event(), []
+    down.set()
+
+    def before_write(channel, opening):
+        if not opening and down.is_set():
+            first.append(time.monotonic())
+            if seconds is None or time.monotonic() < first[0] + seconds:
+                raise OSError("Remote I/O error")
+
+    rig.before_write = before_write
+    return down
+
+
+def test_a_disturbed_i2c_bus_delays_the_closing_but_does_not_prevent_it(rig, hw):
+    fail_to_close(rig, 0.3)
+    assert hw.valve_dose(3, 40)["result"] == "ok"
+    assert rig.dry and hw.open_valves == []
+
+
+def test_a_valve_that_did_not_close_never_pours_along(rig, hw):
+    hw.CLOSE_S = 0.1
+    down = fail_to_close(rig)
+    with pytest.raises(OSError):
+        hw.valve_dose(3, 40)
+    assert not rig.pump and rig.open == {3}
+    hw.clear_abort()
+    rig.changes = []
+    with pytest.raises(OSError):                    # still stuck: the pump stays off
+        hw.valve_dose(5, 40)
+    assert rig.changes == [] and rig.open == {3}
+    down.clear()
+    assert hw.valve_dose(5, 40)["ok"] and rig.dry
+    assert [(what, on) for _, what, on in rig.changes] == [
+        (3, False), ("pump", True), (5, True), ("pump", False), (5, False)]
+
+
+def test_abort_closes_every_open_valve(rig, hw):
+    for index in range(12):
+        hw.valve_open(index)
+    hw.abort()
+    assert rig.dry and hw.open_valves == []
+
+
+@pytest.mark.parametrize("broken", ["scale", "servos"])
+def test_the_pump_of_a_crashed_process_is_stopped_before_anything_can_fail(rig, monkeypatch, broken):
+    def boom(*args, **kw):
+        raise OSError("Remote I/O error")
+
+    hardware = sys.modules["Hector9000.HectorHardware"]
+    if broken == "scale":
+        monkeypatch.setattr(hardware, "HX711", boom)
+    else:
+        monkeypatch.setattr(sys.modules["Adafruit_PCA9685"], "PCA9685", boom)
+    rig.pump = True
+    with pytest.raises(OSError):
+        hardware.HectorHardware(config)
+    assert not rig.pump
+
+
+def test_a_failed_tare_keeps_the_calibration(rig, monkeypatch):
+    hx711 = sys.modules["Hector9000.conf.hx711"]
+    hx = hx711.HX711.__new__(hx711.HX711)
+    hx.set_reference_unit(2145)
+    raw = [100000]
+
+    def read_long():
+        if raw[0] is None:
+            raise hx711.ScaleError("HX711 scale does not answer")
+        return raw[0]
+
+    hx.read_long = read_long
+    hx.tare()
+    raw[0] = None
+    with pytest.raises(hx711.ScaleError):
+        hx.tare()
+    raw[0] = 100000 + 50 * 2145
+    assert hx.get_weight(5) == 50
+    hx.tare()
+    assert hx.get_weight(5) == 0
 
 
 def test_abort_during_cleaning_and_ringing(rig, hw):
@@ -414,9 +500,6 @@ class Client:
         assert not retain
         self.sent.append((topic.replace("Hector9000/Hardware/", ""), payload, qos))
 
-    def is_connected(self):
-        return True
-
     def got(self, topic):
         return [json.loads(p) for t, p, _ in self.sent if t == topic]
 
@@ -430,6 +513,7 @@ class Msg:
 def server(rig, monkeypatch):
     module = importlib.import_module("Hector9000.HectorServer")
     monkeypatch.setattr(module, "live", Client())
+    module.abortable.set()
     return module
 
 
@@ -483,9 +567,123 @@ def test_no_abort_channel_no_liquid(rig, server):
     wait_for(lambda: rig.open)
     server.on_live_disconnect(None, None, 1)
     assert rig.dry and pour.end()["result"] == "aborted"
-    main, server.live.is_connected = Client(), lambda: False
+    main = Client()
+    server.on_message(main, None, Msg("Hardware/drink_start", b"1"))        # at once, paho has not reconnected yet
+    assert main.sent == [] and server.hector.valve_dose(1, 30)["result"] == "aborted"
+    server.abortable.set()                                                  # subscribed again
+    server.on_message(main, None, Msg("Hardware/drink_start", b"2"))
+    assert main.sent and server.hector.valve_dose(1, 30)["ok"]
+
+
+def test_the_abort_channel_is_lost_while_the_latch_is_cleared(rig, server, monkeypatch):
+    clear = server.hector.clear_abort
+
+    def lost_just_before_the_clear():
+        server.on_live_disconnect(None, None, 1)
+        clear()
+
+    monkeypatch.setattr(server.hector, "clear_abort", lost_just_before_the_clear)
+    main = Client()
     server.on_message(main, None, Msg("Hardware/drink_start", b"1"))
     assert main.sent == [] and server.hector.valve_dose(1, 30)["result"] == "aborted"
+
+
+def test_the_server_answers_and_restarts_when_a_valve_does_not_close(rig, server):
+    server.hector.CLOSE_S = 0.1
+    fail_to_close(rig)
+    with pytest.raises(SystemExit) as end:
+        server.on_message(Client(), None, Msg("Hardware/valve_dose", b"3,40,30,1"))
+    assert end.value.code                           # not 0: systemd restarts the service
+    assert server.live.got("valve_dose/return")[0]["result"] == "error" and not rig.pump
+
+
+@pytest.fixture
+def fast(server, monkeypatch):
+    """Cleaning 100 times faster."""
+    monkeypatch.setattr(server.hector, "pause", lambda seconds: server.hector._aborted.wait(seconds / 100))
+    return server
+
+
+def test_cleaning_and_drying(rig, fast):
+    fast.on_message(Client(), None, Msg("Hardware/cleanMe", b"4"))
+    assert rig.dry and [what for _, what, on in rig.changes if on] == ["pump"] + [4] * 6
+    rig.changes = []
+    fast.on_message(Client(), None, Msg("Hardware/dryMe", b"4"))
+    assert [(what, on) for _, what, on in rig.changes] == [(4, True), (4, False)]      # without the pump
+
+
+@pytest.mark.parametrize("topic", ["cleanMe", "dryMe"])
+def test_an_abort_ends_the_whole_cleaning_run(rig, fast, topic):
+    def run():
+        for pump in range(12):
+            fast.on_message(Client(), None, Msg("Hardware/" + topic, b"%d" % pump))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    wait_for(lambda: 1 in rig.open)
+    start = time.monotonic()
+    fast.on_live_message(fast.live, None, Msg("abort"))
+    assert_stopped(rig, start)
+    thread.join(2)
+    assert not thread.is_alive() and rig.dry
+    assert not [c for c in rig.changes if c[2] and (c[0] > start + 0.05 or c[1] == 2)]
+    fast.on_message(Client(), None, Msg("Hardware/drink_start", b"1"))      # the next run works again
+    rig.changes = []
+    fast.on_message(Client(), None, Msg("Hardware/" + topic, b"5"))
+    assert (5, True) in [(what, on) for _, what, on in rig.changes] and rig.dry
+
+
+def test_an_error_while_cleaning_stops_the_pump_and_the_next_bottle_is_cleaned(rig, fast):
+    def before_write(channel, opening):
+        if channel == 4 and opening:
+            raise OSError("Remote I/O error")
+
+    rig.before_write = before_write
+    fast.on_message(Client(), None, Msg("Hardware/cleanMe", b"4"))
+    assert rig.dry
+    fast.on_message(Client(), None, Msg("Hardware/cleanMe", b"5"))
+    assert 5 in [what for _, what, on in rig.changes] and rig.dry
+
+
+def test_an_abort_stops_the_opening_of_all_valves(rig, fast, monkeypatch):
+    monkeypatch.setattr(fast.time, "sleep", lambda seconds: None)
+    rig.before_write = lambda channel, opening: opening and channel == 3 and fast.hector._aborted.set()
+    fast.do_all_valve_open()
+    assert rig.open == {0, 1, 2, 3}
+    fast.on_live_message(fast.live, None, Msg("abort"))
+    assert rig.dry
+
+
+@pytest.mark.parametrize("how", ["SIGTERM", "crash"])
+@pytest.mark.parametrize("topic, payload", [("valve_dose", b"3,1000,30,1"), ("cleanMe", b"3"), ("pump_start", b"")])
+def test_nothing_runs_on_when_the_process_ends(rig, server, monkeypatch, how, topic, payload):
+    connected = []
+
+    class Main(Client):
+        def connect(self, host, port, keepalive):
+            connected.append(keepalive)
+
+        def loop_forever(self):
+            if how == "SIGTERM":
+                threading.Timer(0.2, os.kill, (os.getpid(), signal.SIGTERM)).start()
+                server.on_message(self, None, Msg("Hardware/" + topic, payload))
+                time.sleep(2)
+            else:
+                server.hector.pump_start()
+                server.hector.valve_open(3)
+                raise RuntimeError("boom")
+
+    monkeypatch.setattr(server.mqtt, "Client", lambda client_id: Main())
+    monkeypatch.setattr(server, "do_reset", lambda: None)
+    monkeypatch.setattr(server, "start_live", lambda: None)
+    old, start = signal.getsignal(signal.SIGTERM), time.monotonic()
+    try:
+        with pytest.raises(SystemExit if how == "SIGTERM" else RuntimeError):
+            server.main()
+    finally:
+        signal.signal(signal.SIGTERM, old)
+    assert rig.dry and rig.changes and time.monotonic() - start < 1
+    assert connected[0] > 12 * (10 + 5 * 11 + 10 + 1)       # reads nothing while it cleans 12 bottles
 
 
 def test_a_failing_abort_does_not_kill_the_thread(server, monkeypatch):
@@ -576,6 +774,36 @@ def test_an_abort_belongs_to_the_drink_that_was_ordered_before_it(monkeypatch):
 
     broker.on_message(broker, None, Msg("abort", b"1", retain=True))
     broker.deliver("doseDrink", "4")
+    assert remote.drink_start() and not remote.is_aborted()
+
+
+def test_an_abort_ends_the_wait_for_a_busy_server(monkeypatch):
+    remote, broker = make_remote(monkeypatch, lambda topic, payload: None)
+    remote.ANSWER_S = 5.0
+    broker.deliver("doseDrink", "1")
+    threading.Thread(target=broker.deliver, args=("abort", "1", 0.2), daemon=True).start()
+    start = time.monotonic()
+    assert remote.drink_start() and remote.is_aborted()
+    assert remote.arm_isInOutPos() is None          # the server has not even begun: nothing to wait for
+    assert time.monotonic() - start < 1
+
+
+def test_the_abort_of_the_last_drink_does_not_end_the_wait_of_the_next(monkeypatch):
+    """The controller may have the new order before HectorRemote has seen it."""
+    remote, broker = make_remote(monkeypatch, lambda topic, payload: [
+        ("doseDrink", "2"), ("Hardware/drink_start/return", payload, 0.1)] if topic == "Hardware/drink_start" else None)
+    broker.deliver("doseDrink", "1")
+    broker.deliver("abort", "1")
+    assert remote.is_aborted()
+    assert remote.drink_start() and not remote.is_aborted()
+
+
+@pytest.mark.parametrize("topic", ["cleanMe", "dryMe", "openAllValves"])
+def test_cleaning_is_not_stopped_by_the_abort_of_the_last_drink(monkeypatch, topic):
+    remote, broker = make_remote(monkeypatch, answer_start)
+    broker.deliver("doseDrink", "1")
+    broker.deliver("abort", "1")
+    broker.deliver(topic, "true")
     assert remote.drink_start() and not remote.is_aborted()
 
 

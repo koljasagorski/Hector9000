@@ -165,15 +165,9 @@ class HX711:
         return value
 
     def tare(self, times=15):
-
-        # Backup REFERENCE_UNIT value
-        reference_unit = self.REFERENCE_UNIT
-        self.set_reference_unit(1)
-
+        # raw values, REFERENCE_UNIT plays no part here
         value = self.read_average(times)
         self.set_offset(value)
-
-        self.set_reference_unit(reference_unit)
         return value
 
     def set_reading_format(self, byte_format="LSB", bit_format="MSB"):
