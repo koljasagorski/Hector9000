@@ -33,6 +33,12 @@ DISPLAY_CONF="${HECTOR_DISPLAY_CONF:-/etc/hector9000/display.conf}"
 if [ -r "$DISPLAY_CONF" ]; then
     rot="$(sed -n 's/^ROTATE=\([0-9]*\)[[:space:]]*$/\1/p' "$DISPLAY_CONF" | head -1)"
     if [ -n "$rot" ]; then export HECTOR_ROTATE="$rot"; fi
+    # SETTINGS_SHA256=<sha256 of the password>: the settings menu of the UI asks for it. A line
+    # with a typo keeps the menu locked instead of silently opening it.
+    if grep -q '^SETTINGS_SHA256=.' "$DISPLAY_CONF"; then
+        lock="$(sed -n 's/^SETTINGS_SHA256=\([0-9a-f]\{64\}\)[[:space:]]*$/\1/p' "$DISPLAY_CONF" | head -1)"
+        export HECTOR_SETTINGS_SHA256="${lock:-invalid}"
+    fi
 fi
 
 # pam_systemd normally sets this; fall back for odd start methods
