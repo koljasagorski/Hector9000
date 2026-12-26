@@ -64,7 +64,7 @@ if _ROOT not in sys.path:
 
 from Hector9000.utils import Events, HectorSystem, Notifier, NotifySettings, SystemHealth  # noqa: E402
 from Hector9000.utils.StatsRecorder import STALE_DOSE_S, StatsRecorder  # noqa: E402
-from Hector9000.utils.StatsShare import StatsShare  # noqa: E402
+from Hector9000.utils.StatsShare import StatsShare, cell  # noqa: E402
 from Hector9000.utils.StatsStore import StatsStore  # noqa: E402
 from Hector9000.utils.Watchdog import Watchdog  # noqa: E402
 
@@ -472,9 +472,7 @@ class StatsApp:
             w = csv.DictWriter(out, fieldnames=list(rows[0].keys()))
             w.writeheader()
             for r in rows:
-                # keep spreadsheet programs from running text as formulas
-                w.writerow({k: ("'" + v if isinstance(v, str) and v[:1] in "=+-@" else v)
-                            for k, v in r.items()})
+                w.writerow({k: cell(v) for k, v in r.items()})
         return self._text(out.getvalue(), 200, "text/csv; charset=utf-8",
                           {"Content-Disposition": 'attachment; filename="hector-%s.csv"' % table})
 

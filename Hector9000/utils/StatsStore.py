@@ -17,6 +17,7 @@
 
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -78,12 +79,12 @@ _DAY = "COALESCE(date(ts, 'unixepoch', 'localtime'), '1970-01-01')"
 _DOOM_S = "CASE kind WHEN 'doom' THEN CAST(detail AS INTEGER) END"
 RECOUNT = [q.format(day=_DAY, doom=_DOOM_S) for q in (
     "SELECT {day}, 'drink:' || status, COUNT(*), SUM(volume_ml), NULL FROM doses WHERE status!='running' GROUP BY 1, 2",
-    "SELECT {day}, 'ml:' || code, COUNT(*), SUM(ml), NULL FROM ingredient_use GROUP BY 1, 2",
     "SELECT {day}, 'pour:' || result, COUNT(*), COALESCE(SUM(ml), 0), NULL FROM pours GROUP BY 1, 2",
     "SELECT {day}, 'event:' || kind, COUNT(*), COALESCE(SUM({doom}), 0), MAX({doom}) FROM events GROUP BY 1, 2",
     "SELECT {day}, 'error:' || level, COUNT(*), 0, NULL FROM errors GROUP BY 1, 2",
     "SELECT {day}, 'temp', COUNT(*), SUM(cpu_temp), MAX(cpu_temp) FROM samples WHERE cpu_temp IS NOT NULL GROUP BY 1",
     "SELECT {day}, 'up', COUNT(*), COUNT(*) * 60.0, NULL FROM samples GROUP BY 1")]
+RECOUNT_ML = "SELECT {day}, 'ml:' || code, COUNT(*), SUM(ml) FROM ingredient_use GROUP BY 1, 2 ORDER BY 1, 2".format(day=_DAY)
 _PEAK = "peak=MAX(COALESCE(peak, excluded.peak), COALESCE(excluded.peak, peak))"
 
 # typical alcohol content in % vol by ingredient code / name keyword - only used
@@ -111,7 +112,7 @@ MAX_ERRORS = 5000
 MAX_EVENTS = 5000
 MAX_POURS = 100000
 MAX_UI_EVENTS = 20000
-MAX_KINDS = 1000             # different counters; a real machine has about 150
+MAX_KINDS = 300              # names per group of counters (NAMED); a real machine has less than 100
 MAX_PENDING = 200            # display events that wait in memory for the next commit
 SAMPLE_S = 60                # one row in samples stands for this much running time
 EXPORT_ORDER = dict({t: "ts" for t in ("doses", "ingredient_use", "pours", "errors", "events", "ui_events",
@@ -119,12 +120,24 @@ EXPORT_ORDER = dict({t: "ts" for t in ("doses", "ingredient_use", "pours", "erro
 
 COUNTED = ("ok", "partial")  # doses that count as a served drink
 
+# counters with a name in them that came over the (anonymous) broker, and the group they belong to:
+# ml:<ingredient>, ui:<action>:<detail>. All others are named by this program and never limited.
+NAMED = re.compile(r"(ml|ui:[^:]+):")
+
 # drinks that got a new name: the rows keep the old one, everything that is shown uses the new one
 RENAMED = {"Moscow Mule": "Kiew Mule"}
 
 
 def drink_name(name):
     return RENAMED.get(name, name)
+
+
+def renamed(text):
+    """The same for a message that contains the name of a drink."""
+    text = text or ""
+    for old, new in RENAMED.items():
+        text = text.replace(old, new)
+    return text
 
 
 def taken(planned, pours, status, failed=()):
@@ -182,12 +195,12 @@ class StatsStore:
             self._depth = 0
             self._pending = []            # display events, written with the next commit
             self.changes = Counter()      # table -> number of changes since the start of the program
+            self._kinds, self._names = set(), Counter()      # known counters, names per group
             self._migrate()
             if not self.get_meta("tracked_since"):
                 first = self._one("SELECT MIN(ts) AS ts FROM samples")["ts"]
                 if first:
                     self.set_meta("tracked_since", first)
-            self._kinds = {r["kind"] for r in self._all("SELECT DISTINCT kind FROM counters")}
 
     def _migrate(self):
         """Every step can be interrupted (power cut) and is simply done again at the next start."""
@@ -196,10 +209,18 @@ class StatsStore:
         for name, kind in DOSE_COLUMNS:
             if name not in there:
                 self.con.execute("ALTER TABLE doses ADD COLUMN %s %s" % (name, kind))
+        for r in self._all("SELECT DISTINCT kind FROM counters"):
+            self._remember_kind(r["kind"])
+        larger = " ON CONFLICT(day, kind) DO UPDATE SET n=MAX(n, excluded.n), total=MAX(total, excluded.total), " + _PEAK
         with self.tx() as con:
             for query in RECOUNT:
-                con.execute("INSERT INTO counters(day, kind, n, total, peak) " + query + " ON CONFLICT(day, kind) DO "
-                            "UPDATE SET n=MAX(n, excluded.n), total=MAX(total, excluded.total), " + _PEAK)
+                con.execute("INSERT INTO counters(day, kind, n, total, peak) " + query + larger)
+            used = {}
+            for day, kind, n, ml in con.execute(RECOUNT_ML):         # day by day: who was there first keeps the name
+                e = used.setdefault((day, self._limited(kind)), [0, 0])
+                e[0], e[1] = e[0] + n, e[1] + ml
+            con.executemany("INSERT INTO counters(day, kind, n, total) VALUES(?,?,?,?)" + larger,
+                            [key + tuple(e) for key, e in used.items()])
 
     # ------------------------------------------------------------- helpers --
     @contextmanager
@@ -223,12 +244,26 @@ class StatsStore:
         with self.tx() as con:
             return con.execute(sql, args)
 
+    def _remember_kind(self, kind):
+        group = NAMED.match(kind)
+        if group and kind not in self._kinds:
+            self._names[group.group(1)] += 1
+        self._kinds.add(kind)
+
+    def _limited(self, kind):
+        """Where to book it: the kind itself or, if somebody floods the broker with made-up names, what
+        takes the rest of its group (None for the display: its total has a counter of its own)."""
+        group = NAMED.match(kind)
+        if group and kind not in self._kinds and self._names[group.group(1)] >= MAX_KINDS:
+            return "ml:other" if group.group(1) == "ml" else None
+        self._remember_kind(kind)
+        return kind
+
     def count(self, ts, kind, n=1, total=0, peak=None):
         """Add to the permanent counter of that day."""
-        if kind not in self._kinds:
-            if len(self._kinds) >= MAX_KINDS:          # somebody floods the broker with made-up names
-                kind = kind.split(":")[0] + ":other"
-            self._kinds.add(kind)
+        kind = self._limited(kind)
+        if kind is None:
+            return
         with self.tx() as con:
             con.execute("INSERT INTO counters(day, kind, n, total, peak) VALUES(?,?,?,?,?) ON CONFLICT(day, kind) DO "
                         "UPDATE SET n=n+excluded.n, total=total+excluded.total, " + _PEAK,
@@ -498,7 +533,7 @@ class StatsStore:
     def recent_errors(self, limit=50, include_acked=True):
         sql = "SELECT * FROM errors %s ORDER BY ts DESC LIMIT ?" % (
             "" if include_acked else "WHERE acked=0")
-        return self._all(sql, (int(limit),))
+        return [dict(r, message=renamed(r["message"])) for r in self._all(sql, (int(limit),))]
 
     def recent_events(self, limit=100):
         return self._all("SELECT * FROM events ORDER BY ts DESC LIMIT ?", (int(limit),))
@@ -513,7 +548,8 @@ class StatsStore:
         return [dict(r, drink=drink_name(r["drink"])) for r in rows]
 
     def recent_ui(self, limit=50):
-        return self._all("SELECT * FROM ui_events ORDER BY id DESC LIMIT ?", (int(limit),))
+        rows = self._all("SELECT * FROM ui_events ORDER BY id DESC LIMIT ?", (int(limit),))
+        return [dict(r, detail=drink_name(r["detail"])) for r in rows]
 
     def samples_since(self, since):
         return self._all("SELECT s.*, v.wifi_dbm, v.net_rx, v.net_tx, v.sd_bytes, v.cpu_mhz, v.core_v, v.mem_free_mb "
@@ -547,10 +583,8 @@ class StatsStore:
     # ---------------------------------------------------------- statistics --
     def public_stats(self, now, tz=None, health=None):
         """Everything the public page shows. Contains no secrets or personal data."""
-        tz = tz or datetime.now().astimezone().tzinfo
-
-        def local(ts):
-            return datetime.fromtimestamp(ts, tz)
+        def local(ts):          # without tz: the offset that was valid then, not the one of today (summer time)
+            return datetime.fromtimestamp(ts, tz) if tz else datetime.fromtimestamp(ts).astimezone()
 
         rows = self._dose_rows()
         served = [r for r in rows if r["status"] in COUNTED]
@@ -632,7 +666,6 @@ class StatsStore:
         by_drink.sort(key=lambda e: (-e["count"], e["name"]))
 
         ing = {}
-        pure_ml = 0.0
         for u in self._all("SELECT code, name, alcohol, SUM(ml) AS ml, COUNT(*) AS uses, MAX(ts) AS last_ts "
                            "FROM ingredient_use GROUP BY code, name, alcohol ORDER BY MIN(id)"):
             e = ing.setdefault(u["code"], {
@@ -641,8 +674,6 @@ class StatsStore:
             e["ml"] += u["ml"]
             e["uses"] += u["uses"]
             e["last_ts"] = max(e["last_ts"], u["last_ts"])
-            if u["alcohol"]:
-                pure_ml += u["ml"] * abv_for(u["code"], u["name"] or "") / 100.0
         by_ingredient = sorted(ing.values(), key=lambda e: -e["ml"])
         total_ing_ml = sum(e["ml"] for e in by_ingredient) or 1
         for e in by_ingredient:
@@ -704,6 +735,10 @@ class StatsStore:
         rarest = by_drink[-1] if len(by_drink) > 1 else None
 
         # --- alcohol -------------------------------------------------------------------
+        # served drinks only, like the number of drinks it is divided by; aborted ones count as consumption
+        pure_ml = sum(u["ml"] * abv_for(u["code"], u["name"] or "") / 100.0 for u in self._all(
+            "SELECT u.code, u.name, SUM(u.ml) AS ml FROM ingredient_use u JOIN doses d ON d.id = u.dose_id "
+            "WHERE u.alcohol AND d.status IN (?, ?) GROUP BY u.code, u.name", COUNTED))
         pure_g = pure_ml * ETHANOL_DENSITY
         alcohol = {
             "drinks": len(alcoholic),
@@ -743,8 +778,11 @@ class StatsStore:
             "last_update_ts": self._one("SELECT MAX(ts) AS ts FROM events WHERE kind='update'")["ts"],
         }
         tracked = self.get_meta("tracked_since")
+        # the counters know whole days only: start at midnight
+        month = datetime.fromtimestamp(now - 30 * 86400).replace(hour=0, minute=0, second=0, microsecond=0)
         machine.update(StatsInsights.machine(
-            counters, self.counters(StatsInsights.local_day(now - 30 * 86400)), now, tracked and float(tracked)))
+            counters, self.counters(month.strftime("%Y-%m-%d")),
+            tracked and now - max(month.timestamp(), float(tracked)), self.uncounted()))
         machine.update(health or {})
 
         first_ts = served[0]["ts"] if served else None
@@ -838,9 +876,14 @@ class StatsStore:
             "SELECT kind, SUM(n) AS n, SUM(total) AS total, MAX(peak) AS peak, MIN(day) AS first, MAX(day) AS last, "
             "COUNT(*) AS days FROM counters WHERE day >= ? GROUP BY kind", (since_day,))}
 
+    def uncounted(self):
+        """Counters that nothing on this machine can feed (no systemd, no git): a 0 would be made up."""
+        return (() if self.get_meta("unit_restarts", "{}") != "{}" else ("restart:",)) + (
+            () if self._one("SELECT 1 FROM meta WHERE key LIKE 'version@_%' ESCAPE '@'") else ("event:update",))
+
     def _insights(self, now, rows, served, sessions, session, counters, ingredients):
         """The newer half of public_stats(), see StatsInsights."""
-        names = {code: e["name"] for code, e in ingredients.items()}
+        names = {"other": "Sonstige", **{code: e["name"] for code, e in ingredients.items()}}     # see _limited()
         totals = self._all(
             "SELECT code, valve, result, COUNT(*) AS n, COUNT(ml) AS measured, COALESCE(SUM(ml), 0) AS ml, "
             "SUM(CASE WHEN ml IS NOT NULL THEN target_ml END) AS target_ml FROM pours GROUP BY code, valve, result")

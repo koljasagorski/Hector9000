@@ -11,7 +11,6 @@
 #
 
 from collections import Counter
-from datetime import datetime
 
 MILESTONES = [1, 10, 50] + [m * 10 ** e for e in range(2, 7) for m in (1, 2.5, 5)]
 RECENT_POURS = 40            # per bottle, enough for a baseline and the last few
@@ -261,27 +260,24 @@ def display(counters):
         "bell_manual": n("ring:manual"), "bell_party": n("ring:party")}
 
 
-def machine(counters, recent, now, tracked_since, window_s=30 * 86400):
-    """recent: the counters of the last window_s seconds only."""
+def machine(counters, recent, recent_s, uncounted=()):
+    """recent: the counters of the last recent_s seconds only (None: nothing was ever measured).
+    uncounted: kinds that this machine cannot count, without a number they are unknown and not 0."""
     def get(source, kind, key="n", none=None):
         return source[kind][key] if kind in source else none
     up = get(recent, "up", "total")
-    span = min(window_s, now - tracked_since) if tracked_since else 0
+    restarts = [c["n"] for k, c in counters.items() if k.startswith("restart:")]
     hottest = counters.get("temp")
     days = get(counters, "up", "days", 0)
     sd = get(counters, "sd", "total")
     moved = [get(counters, k, "total") for k in ("net_rx", "net_tx")]
     return {
-        "uptime_pct": min(100.0, round(100.0 * up / span, 1)) if up and span >= 3600 else None,
+        "uptime_pct": min(100.0, round(100.0 * up / recent_s, 1)) if up and recent_s and recent_s >= 3600 else None,
         "running_h": rounded(counters["up"]["total"] / 3600.0) if "up" in counters else None,
         "power_ons": get(counters, "event:power_on"),
         "power_problem_min": {k.split(":")[1]: c["n"] for k, c in counters.items() if k.startswith("power:")},
         "temp_peak_c": hottest and rounded(hottest["peak"]),
         "sd_written_gb": sd and round(sd / 1e9, 2), "sd_mb_per_day": round(sd / 1e6 / days) if sd and days else None,
         "net_gb": round(sum(m or 0 for m in moved) / 1e9, 2) if any(moved) else None,
-        "updates": get(counters, "event:update", none=0) if days else None,
-        "service_restarts": sum(c["n"] for k, c in counters.items() if k.startswith("restart:")) if days else None}
-
-
-def local_day(ts):
-    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+        "updates": get(counters, "event:update", none=None if "event:update" in uncounted else 0),
+        "service_restarts": None if "restart:" in uncounted and not restarts else sum(restarts)}

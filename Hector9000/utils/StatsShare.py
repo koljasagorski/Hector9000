@@ -33,7 +33,7 @@ from collections import Counter
 from datetime import datetime
 from itertools import islice
 
-from Hector9000.utils.StatsStore import COUNTED, drink_name, taken
+from Hector9000.utils.StatsStore import COUNTED, drink_name, renamed, taken
 
 CHECK_S = 2                # look for new drinks
 REFRESH_S = 900            # sign of life without new drinks
@@ -63,13 +63,18 @@ def _local(ts):
         return "?"
 
 
+def cell(value):
+    """Keeps spreadsheet programs from running a text as a formula."""
+    return "'" + value if isinstance(value, str) and value[:1] in tuple("=+-@\t\r\n") else value
+
+
 def _csv(header, rows):
-    """For a spreadsheet: semicolons and a BOM (German Excel), and no text that runs as a formula."""
+    """For a spreadsheet: semicolons and a BOM (German Excel)."""
     out = io.StringIO()
     writer = csv.writer(out, delimiter=";", lineterminator="\r\n")
     writer.writerow(header)
     for row in rows:
-        writer.writerow(["" if v is None else "'" + v if isinstance(v, str) and v[:1] in tuple("=+-@") else v for v in row])
+        writer.writerow(["" if v is None else cell(v) for v in row])
     return out.getvalue().encode("utf-8-sig", "replace")
 
 
@@ -155,7 +160,7 @@ def events_csv(store, now):
 def errors_csv(store, now):
     """Messages about ingredients are shown to everybody anyway. Any other can contain anything."""
     return _csv(["Zeit", "Quelle", "Stufe", "Meldung"], _rows(store.each("errors"), lambda e: [
-        _local(e["ts"]), e["source"], e["level"], e["message"] if e["source"] == "dosing" else ""]))
+        _local(e["ts"]), e["source"], e["level"], renamed(e["message"]) if e["source"] == "dosing" else ""]))
 
 
 def days_csv(store, now):
@@ -182,7 +187,7 @@ def days_csv(store, now):
                 e["peak"] = c["peak"] if e["peak"] is None else e["peak"] if c["peak"] is None else max(e["peak"], c["peak"])
 
     # a drink says 0 on a day without one, a sensor that does not exist says nothing
-    measured = ("up", "temp", "wifi", "sd", "net_")
+    measured = ("up", "temp", "wifi", "sd", "net_") + store.uncounted()
     return _csv(["Tag"] + [c[0] for c in columns], _rows([dict(v, id=k) for k, v in sorted(days.items())], lambda day: [
         day["id"]] + [value(day[kind]) if kind in day else "" if kind in measured else 0 for _, kind, value in columns]))
 

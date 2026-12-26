@@ -320,7 +320,7 @@
                 h("dt", { text: "CPU" }), h("dd", { text: H.withUnit(hl.cpu_mhz, "MHz") + " · " + H.withUnit(hl.core_v, "V", 3) }),
                 h("dt", { text: "WLAN" }), h("dd", { text: H.withUnit(hl.wifi_dbm, "dBm") }),
                 h("dt", { text: "Auf die Karte" }), h("dd", { text: H.withUnit(m.sd_mb_per_day, "MB pro Tag") }),
-                h("dt", { text: "Abstürze" }), h("dd", { text: H.num(m.service_restarts) + " (Dienste, von systemd neu gestartet)" }),
+                h("dt", { text: "Abstürze" }), h("dd", { text: m.service_restarts === null ? "–" : H.num(m.service_restarts) + " (Dienste, von systemd neu gestartet)" }),
                 h("dt", { text: "Läuft seit" }), h("dd", { text: H.dur(hl.uptime) }),
                 h("dt", { text: "Pi-Status" }), h("dd", { text: hl.throttled === null ? "kein Pi / unbekannt" : (hl.throttle_reasons.join(", ") || "alles in Ordnung") }),
                 h("dt", { text: "MQTT-Broker" }), h("dd", {}, ov.mqtt_exposed === null || ov.mqtt_exposed === undefined ? "noch nicht geprüft"

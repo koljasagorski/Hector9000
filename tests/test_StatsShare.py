@@ -147,6 +147,16 @@ def test_failed_ingredients_and_names_that_look_like_code(cloud, store):
     assert "| =1+1 b | 1 |" in cloud.files["Readme.md"].decode()
 
 
+def test_control_characters_do_not_hide_a_formula(store):
+    drink(store, name="\t=1+1\r")
+    dose = store.start_dose(T0 + 100, 1, "\r=2+2", False, 400, [{"code": "x", "name": "\n=3+3", "ml": 10}])     # an older row
+    store.finish_dose(dose, T0 + 120, "ok")
+    cells = [c for build in (share.drinks_csv, share.ingredients_csv) for row in csv.reader(
+        io.StringIO(build(store, T0 + 200).decode("utf-8-sig"), newline=""), delimiter=";") for c in row]
+    assert "'=1+1" in cells and "'\r=2+2" in cells and "'\n=3+3" in cells
+    assert not [c for c in cells if c[:1] in tuple("=+-@\t\r\n")]
+
+
 @pytest.mark.parametrize("link,base", [
     ("https://cloud.example.org/s/abC1", "https://cloud.example.org/public.php/webdav/"),
     ("https://cloud.example.org/index.php/s/abC1/", "https://cloud.example.org/public.php/webdav/"),
@@ -312,6 +322,16 @@ def test_days_hours_events_and_faults(cloud, store):
         ("dosing", "error", "Gin fehlt"), ("controller", "warning", "")]
     everything = b"".join(cloud.files.values()).decode("utf-8", "replace")
     assert "private text" not in everything and "secret things" not in everything and "Tok3n" not in everything
+
+
+def test_a_day_says_nothing_about_what_nobody_counts(store):
+    drink(store)
+    day, = table(share.days_csv(store, T0 + 100))
+    assert (day["Updates"], day["Abstürze"], day["Doom"]) == ("", "", "0")
+    store.set_meta("unit_restarts", '{"hector-server": 0}')
+    store.set_meta("version_backend", "abc1234 1000")
+    day, = table(share.days_csv(store, T0 + 100))
+    assert (day["Updates"], day["Abstürze"]) == ("0", "0")
 
 
 def test_every_kind_has_a_german_name():

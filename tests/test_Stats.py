@@ -1,13 +1,14 @@
 import json
 import sqlite3
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from Hector9000.utils import Events
 from Hector9000.utils import StatsInsights as Insights
 from Hector9000.utils.StatsRecorder import StatsRecorder, STALE_DOSE_S
-from Hector9000.utils.StatsStore import StatsStore, abv_for
+from Hector9000.utils.StatsStore import MAX_KINDS, StatsStore, abv_for
 
 UTC = timezone.utc
 
@@ -213,6 +214,21 @@ def test_alcohol_estimate_uses_known_strengths(store):
     assert a["est_pure_ml"] == 24 and a["share_pct"] == 100.0
     assert a["est_units"] == pytest.approx(24 * 0.789 / 10, abs=0.1)
     assert abv_for("rum") == 40 and abv_for("sekt") == 11 and abv_for("zzz") == 35
+
+
+def test_aborted_drinks_are_consumption_but_not_alcohol_per_drink(rec, store):
+    vodka = PLAN[:1]
+    start(rec, 900, plan=vodka)                           # the very first drink is aborted
+    step(rec, 905, "poured", 1, poured_ml=50, result="aborted")
+    rec.handle(Events.TOPIC_DOSE_DONE, json.dumps({"drink_id": 4, "status": "aborted"}), 906)
+    a = store.public_stats(950, tz=UTC)["alcohol"]
+    assert (a["drinks"], a["est_pure_ml"], a["est_units"], a["est_per_alcoholic_drink_ml"]) == (0, 0, 0, None)
+    start(rec, 1000, plan=vodka)
+    done(rec, 1020)
+    s = store.public_stats(2000, tz=UTC)
+    a = s["alcohol"]
+    assert (a["drinks"], a["est_pure_ml"], a["est_units"], a["est_per_alcoholic_drink_ml"]) == (1, 24, 1.9, 24.0)
+    assert s["totals"]["volume_ml"] == 60 and [i["ml"] for i in s["by_ingredient"]] == [110]
 
 
 def test_bottle_levels_need_a_refill_to_know_the_level(store):
@@ -426,6 +442,40 @@ def test_a_message_that_comes_twice_counts_once(rec, store):
     assert store.counters()["pour:ok"]["n"] == 1 and store.counters()["drink:ok"]["n"] == 1
 
 
+def test_a_drink_that_is_announced_twice_is_one_drink(rec, store, errors):
+    """The broker sends event/dose again if this service lost the connection before it could confirm it."""
+    message = Events.dose_started(4, "Screwdriver", True, 400, PLAN, 1000.05)
+    rec.handle("Hector9000/doseDrink", "4", 1000.1)                       # always comes first
+    rec.handle(Events.TOPIC_DOSE, message, 1000.2)
+    rec.handle(Events.TOPIC_DOSE, message, 1001)
+    step(rec, 1008, "poured", 1)
+    again = StatsRecorder(store, on_error=lambda *a: errors.append(a))    # and the same after a restart
+    again.resume(1009)
+    again.handle(Events.TOPIC_DOSE, message, 1009)
+    step(again, 1015, "poured", 2)
+    done(again, 1020)
+    assert [(d["status"], d["volume_ml"]) for d in store.recent_doses()] == [("ok", 180)] and errors == []
+    start(again, 1022)                                                    # the same drink once more is a new one
+    done(again, 1040)
+    assert len(store.recent_doses()) == 2
+
+
+def test_a_restart_between_the_order_and_its_details(rec, store, errors):
+    rec.handle("Hector9000/doseDrink", "4", 1000.1)
+    again = StatsRecorder(store, on_error=lambda *a: errors.append(a))
+    again.resume(1003)
+    start(again, 1000.2)
+    done(again, 1020)
+    assert [(d["drink"], d["status"], d["volume_ml"]) for d in store.recent_doses()] == [("Screwdriver", "ok", 180)]
+    assert errors == []
+
+
+def test_steps_cannot_get_around_the_limit_for_drinks(rec, store):
+    for i in range(300):                                                  # with made-up times as well
+        step(rec, 1000, "poured", 1, drink_id=1 + i % 2, ts=1000 - i * 100)
+    assert len(store.export_rows("doses")) == 40
+
+
 def test_steps_without_the_start_of_the_drink_are_not_lost(rec, store):
     step(rec, 1000, "end", status="ok")
     assert store.recent_doses() == []                     # an end alone is no drink
@@ -556,8 +606,53 @@ def test_long_term_numbers_survive_the_row_limits(store, monkeypatch):
 def test_made_up_names_cannot_fill_the_counters(store):
     for i in range(3000):
         store.count(1000, "ml:%d" % i)
+        store.count(1000, "ui:open:%d" % i)
     kinds = store.counters()
-    assert len(kinds) <= 1001 and kinds["ml:other"]["n"] == 2000
+    assert len(kinds) == 2 * MAX_KINDS + 1 and kinds["ml:other"]["n"] == 3000 - MAX_KINDS
+    store.count(1000, "ui:theme:pink")                    # every group has its own limit
+    assert store.counters()["ui:theme:pink"]["n"] == 1
+
+
+def test_a_flood_of_names_hurts_neither_restarts_nor_the_other_counters(tmp_path):
+    path = str(tmp_path / "stats.db")
+    now = 100000.0
+    sizes = []
+    for _ in range(3):
+        store = StatsStore(path)
+        store.con.execute("PRAGMA synchronous=OFF")
+        sizes.append(len(store.counters()))
+        rec = StatsRecorder(store)
+        for i in range(60):
+            now += 4
+            plan = [{"code": "c%d-%d" % (now, j), "name": "x", "ml": 10, "alcohol": False} for j in range(20)]
+            start(rec, now, name="d%d" % now, plan=plan)
+            ui(rec, now, "open", "d%d" % now)
+            done(rec, now + 1)
+        store.flush()
+        before = store.counters()
+        store.close()
+        store = StatsStore(path)
+        assert store.counters() == before                 # counted again at the start: the same numbers
+        store.close()
+    assert sizes[2] < 2 * MAX_KINDS + 60
+    store = StatsStore(path)
+    rec = StatsRecorder(store)
+    now += 100
+    start(rec, now)                                       # what a real machine reports for the first time
+    step(rec, now + 5, "poured", 1, result="timeout")
+    done(rec, now + 9, status="partial", failed=["oj"])
+    rec.handle("Hector9000/cleanMe", "true", now)
+    rec.handle("Hector9000/ring", "manual", now)
+    store.add_sample(now, 55.5, uptime=1)
+    store.flush()
+    s = store.public_stats(now + 10, tz=UTC)
+    assert s["maintenance"]["clean"] == 1 and s["display"]["bell_manual"] == 1 and s["machine"]["temp_peak_c"] == 55.5
+    assert s["lifetime"]["served"] == s["totals"]["served"] == 181
+    c = store.counters()
+    assert c["drink:partial"]["n"] == c["pour:timeout"]["n"] == c["up"]["n"] == 1
+    total = sum(r["ml"] for r in store.export_rows("ingredient_use"))
+    assert sum(v["total"] for k, v in c.items() if k.startswith("ml:")) == total     # nothing is lost, only the names
+    store.close()
 
 
 # ------------------------------------------------------------------ old databases --
@@ -772,6 +867,86 @@ def test_vital_signs_are_added_up_per_day(store):
     empty = StatsStore(":memory:").public_stats(now)["machine"]
     assert all(empty[k] is None for k in ("uptime_pct", "running_h", "temp_peak_c", "wifi_avg_dbm", "sd_written_gb",
                                           "sd_mb_per_day", "net_gb", "updates", "service_restarts", "power_ons"))
+
+
+def test_a_day_without_power_is_seen(store):
+    now = datetime(2026, 12, 26, 23, 50).timestamp()
+    with store.tx():
+        for minute in range(40 * 1440, 0, -1):
+            at = now - minute * 60
+            if datetime.fromtimestamp(at).day != 10:
+                store.add_sample(at, 50.0)
+    m = store.public_stats(now)["machine"]
+    assert 96.0 <= m["uptime_pct"] <= 97.0                # 24 hours of 31 days
+
+
+def test_crashes_and_updates_are_unknown_until_somebody_can_count_them(store):
+    now = 1798315000.0
+    store.add_sample(now - 60, 50.0)
+
+    def shown():
+        m = store.public_stats(now)["machine"]
+        return m["updates"], m["service_restarts"]
+    store.set_meta("unit_restarts", "{}")                 # systemd is there, but knows none of the services
+    assert shown() == (None, None)
+    store.set_meta("unit_restarts", '{"hector-server": 0}')
+    store.set_meta("version_backend", "abc1234 1000")
+    assert shown() == (0, 0)
+    store.count(now, "restart:hector-server", 2)
+    assert shown() == (0, 2)
+
+
+@pytest.fixture
+def berlin(monkeypatch):
+    monkeypatch.setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_a_summer_night_stays_where_it_was_in_winter(store, berlin):
+    at = datetime(2026, 7, 3, 0, 30).timestamp()
+    seed(store, [(at, "A", False, 100, "ok", 10)])
+    winter = datetime(2026, 12, 26, 12).timestamp()
+    seed(store, [(winter - 3600, "A", False, 100, "ok", 10)])
+    s = store.public_stats(winter)
+    assert s["records"]["best_day"]["date"] == "2026-07-03" == store.counters()["drink:ok"]["first"]
+    assert s["by_hour_of_day"][0] == 1 and s["by_hour_of_day"][11] == 1 and s["recent"]["today"] == 1
+    assert s["last_24h_hourly"][-2]["count"] == 1 and s["by_day"][-1] == {"date": "2026-12-26", "count": 1, "ml": 100}
+
+
+def test_the_old_name_of_a_drink_is_shown_nowhere(tmp_path):
+    import Hector9000.StatsServer as SS
+    from Hector9000.utils import StatsShare
+
+    class Args:
+        demo = False
+    app = SS.build_app(Args, {"HECTOR_STATE_DIR": str(tmp_path), "HECTOR_ADMIN_PASSWORD": "x" * 16, "HECTOR_EXPECT_PROCESSES": ""})
+    store, said = app.store, []
+    now = app.clock() - 600
+    store.add_error(now, "dosing", "error", "Moscow Mule: Vodka (60 ml) wurde nicht dosiert")       # an old row
+    rec = app.recorder
+    rec.on_error = rec.on_notice = lambda *a: said.append(a)
+    rec.handle("Hector9000/get_drinks/return", json.dumps({"drinks": [{"id": 4, "name": "Moscow Mule"}]}), now)
+    for i in range(3):                                                    # the second one never ends
+        at = now + i * 60
+        for action in ("open", "back", "order", "abort"):
+            ui(rec, at, action, "Moscow Mule", 3)
+        rec.handle("Hector9000/doseDrink", "4", at)
+        assert rec.live["drink"] == "Kiew Mule"
+        start(rec, at, name="Moscow Mule")
+        step(rec, at + 5, "poured", 1, drink="Moscow Mule")
+        rec.handle("Hector9000/event/error", json.dumps({"source": "dosing", "message": "Moscow Mule: Orange Juice (120 ml) fehlt"}), at + 6)
+        if i != 1:
+            done(rec, at + 20)
+    store.flush()
+    shown = [json.dumps(app.public_stats()), json.dumps(app.overview()), json.dumps(said, ensure_ascii=False)]
+    shown += [build(store, now + 900).decode("utf-8-sig") for _, _, build in StatsShare.LISTS]
+    shown.append(StatsShare.summary(store._dose_rows(), now + 900, app.public_stats()))
+    assert [text for text in shown if "Moscow" in text] == []
+    assert "Kiew Mule: Vodka (60 ml) wurde nicht dosiert" in shown[1] and "Kiew Mule: Orange Juice (120 ml) fehlt" in shown[2]
+    store.close()
 
 
 def test_a_renamed_drink_has_its_new_name_while_it_is_made(store):
