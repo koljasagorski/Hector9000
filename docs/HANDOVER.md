@@ -55,7 +55,7 @@ Vorhandene Topics (`doseDrink`, `system/reboot`, `system/kioskExit`, `LEDStrip/�
 ### Umgebungsvariablen (alle optional)
 
 `HECTOR_STATE_DIR`, `HECTOR_STATS_PORT` (8080), `HECTOR_STATS_BIND`, `HECTOR_ADMIN_PASSWORD`, `HECTOR_MQTT_HOST`,
-`HECTOR_DB`, `HECTOR_EXPECT_PROCESSES`, `HECTOR_ENV_FILE` (`/etc/hector9000/hector.env`), `HECTOR_WEBUI_DIR`,
+`HECTOR_DB`, `HECTOR_SHARE_URL`, `HECTOR_SHARE_PASSWORD`, `HECTOR_EXPECT_PROCESSES`, `HECTOR_ENV_FILE` (`/etc/hector9000/hector.env`), `HECTOR_WEBUI_DIR`,
 `HECTOR_MATRIX_{HOMESERVER,ROOM,TOKEN,ALLOW_HTTP,MSGTYPE}`, `HECTOR_NOTIFY_LEVEL`, `HECTOR_CONFIG` (JSON-Override
 zu `conf/HectorConfig.py`). Beispiel: `deploy/hector.env.example` (ohne echte Werte).
 
@@ -158,9 +158,13 @@ nur im Container (`debian:bookworm`, arm64), als System des Images im Container 
   das Gerät aus; die WebUI zeigt den Zeiger nur, solange eine echte Maus bewegt wird.
 * **LED:** Der Streifen hat 45 LEDs je Strang (15 unten, 30 oben, zwei Stränge parallel). Eingestellt auf dem Gerät in `/etc/hector9000/config.json`
   (`{"ws2812": {"count": 45, "base": 15}}`), im Repo stehen weiter 15/5. Farbe je Getränk: `"color"` in `conf/drinks.py`. Ist das Getränk fertig, läuft
-  20 s Party; nach `party_after_seconds` (30) ohne Berührung Zufalls-Party, dabei läutet alle `bell_minutes` (5 bis 15, zufällig) die Glocke, höchstens `bell_hours` (2)
+  20 s Party; nach `party_after_seconds` (30) ohne Berührung Zufalls-Party, dabei läutet alle `bell_seconds` (30 bis 240, zufällig) die Glocke, höchstens `bell_hours` (2)
   nach der letzten Berührung. `LEDStrip/calm` = `1` (Knopf in der UI, retained) schaltet alles Blinken und das Läuten ab.
   Blinken bleibt absichtlich unter 3 Wechseln pro Sekunde (Epilepsie).
+* **Getränke-Statistik live in der Nextcloud:** `HECTOR_SHARE_URL` in `/etc/hector9000/hector.env` (nur auf dem Gerät; wer den Link hat, kann schreiben)
+  -> `utils/StatsShare.py`, Details in [`stats.md`](stats.md). Aufzeichnung übersteht Stromausfall (`synchronous=FULL`) und einen Neustart des Dienstes
+  mitten im Getränk (Broker hebt die Ereignisse auf: QoS 1, dauerhafte Sitzung `HectorStats`).
+* **Übersetzungsleiste im Kiosk:** per Chromium-Richtlinie aus (`deploy/chromium/hector.json` -> `/etc/chromium/policies/managed/`).
 * **IPv6:** Im WLAN des Geräts ist IPv6 tot, `pip` hing pro Verbindung bis zum Timeout. `provision.sh` bevorzugt deshalb IPv4 (`/etc/gai.conf`).
 
 ## 5. Regeln und Entscheidungen

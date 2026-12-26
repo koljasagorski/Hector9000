@@ -41,10 +41,27 @@ stellen“ gehen als MQTT-Nachricht an den Controller. Auf dem alten Pi
 | `HECTOR_DB` | `$HECTOR_STATE_DIR/h9k.db`, dann `./h9k.db` | Hardware-DB, wird nur gelesen (Flaschennamen); im schlanken OS `/var/lib/hector9000/hector/h9k.db` |
 | `HECTOR_EXPECT_PROCESSES` | `server,controller,led` | Prozesse, die der Watchdog erwartet (`""` = nicht prüfen) |
 | `HECTOR_ENV_FILE` | `/etc/hector9000/hector.env` | `KEY=VALUE`-Datei, ergänzt die Umgebung (bereits gesetzte Werte gewinnen) |
+| `HECTOR_SHARE_URL`, `HECTOR_SHARE_PASSWORD` | – | Live-Kopie der Getränke-Statistik in einem freigegebenen Nextcloud-Ordner, siehe unten |
 | `HECTOR_MATRIX_*`, `HECTOR_NOTIFY_LEVEL` | – | Chat-Bot, siehe [matrix.md](matrix.md). Lässt sich auch im Dashboard (Reiter „Chat“) einstellen; das Gespeicherte (`notify.json` im Zustandsordner) hat dann Vorrang |
 
 Das erzeugte Admin-Passwort steht in `admin_password`. Es gehört **nicht** ins Repository
 (`.gitignore` schließt die Datei aus).
+
+## Live-Kopie in der Nextcloud
+
+Öffentlicher Link eines Ordners mit dem Recht „Bearbeiten“, z. B. `HECTOR_SHARE_URL=https://cloud.example.org/s/abc`. Der Link ist ein
+**Geheimnis** (wer ihn hat, kann schreiben und löschen) und gehört nur in `/etc/hector9000/hector.env`. Danach `sudo systemctl restart hector-stats`.
+
+| Datei | Inhalt |
+|---|---|
+| `getraenke.csv` | jedes Getränk: Beginn, Ende, Status, Menge, Dauer, Zutaten, was nicht dosiert wurde |
+| `zutaten.csv` | jede ausgeschenkte Zutat mit Menge |
+| `statistik.json` | dieselben Zahlen wie `/api/stats` |
+| `Readme.md` | Zusammenfassung mit Rangliste; Nextcloud zeigt sie über der Dateiliste |
+
+Geschrieben wird 2 s nach Beginn und Ende jedes Getränks und sonst alle 15 Minuten (`utils/StatsShare.py`). Das Original bleibt `stats.db`: ohne Netz
+geht nichts verloren, der nächste Abgleich (jede Minute ein Versuch) enthält alles. Beginnt die Datenbank neu (neue SD-Karte), werden vorhandene Listen in
+`archiv-<Zeit>-…` umbenannt statt überschrieben. Die CSV-Dateien haben Semikolon und BOM, Excel öffnet sie direkt.
 
 ## Was aufgezeichnet wird
 

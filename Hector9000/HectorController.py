@@ -144,7 +144,8 @@ class HectorController:
     def _publish_event(self, topic, payload, retain=False):
         """Events feed the statistics and the notifier; they must never break dosing."""
         try:
-            self.client.publish(topic, payload, retain=retain)
+            # qos 1: the broker keeps it for the statistics if that service is just restarting
+            self.client.publish(topic, payload, qos=1, retain=retain)
         except Exception as e:
             warning("event not published: " + str(e))
 

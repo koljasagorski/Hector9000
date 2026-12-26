@@ -115,6 +115,20 @@ class StatsRecorder:
                 self._learn_drinks(payload)
 
     # -------------------------------------------------------------- doses --
+    def resume(self, now):
+        """This service was restarted while a drink was being made: go on with that drink."""
+        row = self.store.running_dose(now - STALE_DOSE_S)
+        if row:
+            self.session = {"id": row["id"], "id_drink": row["drink_id"], "drink": row["drink"],
+                            "start": row["ts"], "last": now, "structured": True}
+            self._set_live("dosing", row["drink"], 0, row["ts"])
+
+    @staticmethod
+    def _happened(data, now):
+        """The broker keeps events while this service is down, so they can arrive late."""
+        ts = data.get("ts")
+        return float(ts) if isinstance(ts, (int, float)) and 0 <= now - ts <= 86400 else now
+
     def _close_stale(self, now, reason):
         if self.session:
             self.store.finish_dose(self.session["id"], now, "aborted")
@@ -125,6 +139,7 @@ class StatsRecorder:
     def _dose_start(self, data, now):
         if not data:
             return
+        arrived, now = now, self._happened(data, now)
         drink_id = int(data.get("drink_id", 0))
         plan = []
         for ing in list(data.get("ingredients") or [])[:20]:
@@ -147,7 +162,7 @@ class StatsRecorder:
             dose_id = self.store.start_dose(now, drink_id, name, alcohol, cup, plan)
             self.session = {"id": dose_id, "id_drink": drink_id, "drink": name, "start": now,
                             "last": now, "structured": True}
-        self.session["last"] = now
+        self.session["last"] = arrived
         self._set_live("dosing", name, 0, self.session["start"])
 
     def _dose_fallback_start(self, payload, now):
@@ -192,7 +207,7 @@ class StatsRecorder:
             return
         failed = [str(f)[:50] for f in (data.get("failed") or [])][:20]
         duration = float(data.get("duration_s") or 0) or None
-        self.store.finish_dose(s["id"], now, status, duration, failed)
+        self.store.finish_dose(s["id"], self._happened(data, now), status, duration, failed)
         self.session = None
         self._set_live("idle")
         self.on_notice("dose_" + status, s["drink"])

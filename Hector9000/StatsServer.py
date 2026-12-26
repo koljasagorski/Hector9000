@@ -27,6 +27,8 @@
 #                             (default: $HECTOR_STATE_DIR/h9k.db, then ./h9k.db)
 #     HECTOR_EXPECT_PROCESSES comma list of server,controller,led ("" = don't check)
 #     HECTOR_ENV_FILE         KEY=VALUE file, default /etc/hector9000/hector.env
+#     HECTOR_SHARE_URL        link to a shared Nextcloud folder that gets a live copy of the drink
+#                             statistics, HECTOR_SHARE_PASSWORD if it has one, see utils/StatsShare.py
 #     HECTOR_MATRIX_*         Matrix bot, see utils/Notifier.py and docs/matrix.md. The admin
 #                             dashboard can set these too (stored in $HECTOR_STATE_DIR/notify.json,
 #                             which then wins over the environment)
@@ -60,7 +62,8 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from Hector9000.utils import Events, HectorSystem, Notifier, NotifySettings, SystemHealth  # noqa: E402
-from Hector9000.utils.StatsRecorder import StatsRecorder  # noqa: E402
+from Hector9000.utils.StatsRecorder import STALE_DOSE_S, StatsRecorder  # noqa: E402
+from Hector9000.utils.StatsShare import StatsShare  # noqa: E402
 from Hector9000.utils.StatsStore import StatsStore  # noqa: E402
 from Hector9000.utils.Watchdog import Watchdog  # noqa: E402
 
@@ -668,11 +671,12 @@ def build_app(args, env=None):
 
 def run_mqtt(app, host):
     import paho.mqtt.client as mqtt
-    client = mqtt.Client(client_id="HectorStats")
+    # a lasting session: events of drinks made while this service restarts are delivered afterwards
+    client = mqtt.Client(client_id="HectorStats", clean_session=False)
 
     def on_connect(c, userdata, flags, rc):
         log("connected to MQTT (rc=%s)" % rc)
-        c.subscribe("Hector9000/#")
+        c.subscribe("Hector9000/#", qos=1)
         c.publish(Events.TOPIC_STATUS + "stats", "online", retain=True)
 
     def on_message(c, userdata, msg):
@@ -685,6 +689,20 @@ def run_mqtt(app, host):
     app._publisher["fn"] = lambda topic, payload, retained=False: client.publish(
         topic, payload, retain=retained)
     return client
+
+
+def start_share(app, env=None):
+    env = os.environ if env is None else env
+    link = env.get("HECTOR_SHARE_URL", "").strip()
+    if not link:
+        return None
+    try:
+        share = StatsShare(app.store, app.public_stats, link, env.get("HECTOR_SHARE_PASSWORD", ""), log=log)
+    except ValueError as e:
+        log("WARNING: statistics are not uploaded: %s" % e)
+        return None
+    threading.Thread(target=share.run, name="share", daemon=True).start()
+    return share
 
 
 def main(argv=None):
@@ -702,11 +720,13 @@ def main(argv=None):
         app.last_health = SystemHealth.snapshot()
         log("DEMO mode: fake data (admin password: HECTOR_ADMIN_PASSWORD, or the file admin_password in the state dir)")
     else:
-        app.store.abort_running(now)
+        app.recorder.resume(now)
+        app.store.abort_running(now, older_than=now - STALE_DOSE_S)
         app.store.add_event(now, "boot", "")
         run_mqtt(app, os.environ.get("HECTOR_MQTT_HOST", "localhost"))
         app.notifier.start()
         app.notifier.notify("info", "Statistik-Dienst gestartet", key="boot", source="stats")
+        start_share(app)
 
     port = args.port or int(os.environ.get("HECTOR_STATS_PORT", "8080"))
     server = LimitedHTTPServer((os.environ.get("HECTOR_STATS_BIND", "0.0.0.0"), port), Handler)
@@ -725,6 +745,7 @@ def main(argv=None):
             if now - last_prune >= 3600:
                 last_prune = now
                 app.store.prune(now)
+                app.store.checkpoint()
         except Exception as e:
             log("maintenance error: %r" % e)
         time.sleep(1)

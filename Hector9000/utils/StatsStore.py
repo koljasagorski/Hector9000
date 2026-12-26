@@ -102,7 +102,8 @@ class StatsStore:
         with self.lock:
             if path != ":memory:":
                 self.con.execute("PRAGMA journal_mode=WAL")
-                self.con.execute("PRAGMA synchronous=NORMAL")
+                # FULL: a drink that was recorded survives when somebody pulls the plug
+                self.con.execute("PRAGMA synchronous=FULL")
             self.con.executescript(SCHEMA)
             self.con.commit()
 
@@ -209,6 +210,19 @@ class StatsStore:
         """Keep only the newest `keep` rows (ids grow with time). Table names are constants."""
         assert table in ("doses", "ingredient_use", "errors", "events")
         self._exec("DELETE FROM %s WHERE id <= (SELECT MAX(id) FROM %s) - ?" % (table, table), (int(keep),))
+
+    def checkpoint(self):
+        """Move the write-ahead log into stats.db, so that a copy of that one file is complete."""
+        with self.lock:
+            self.con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+
+    def dose_state(self):
+        """Changes whenever a drink starts or ends."""
+        return tuple(self._one("SELECT COUNT(*) AS n, MAX(id) AS id, MAX(ended) AS ended, "
+                               "SUM(status='running') AS running FROM doses").values())
+
+    def running_dose(self, since):
+        return self._one("SELECT * FROM doses WHERE status='running' AND ts>=? ORDER BY ts DESC LIMIT 1", (since,))
 
     def abort_running(self, ts, older_than=None):
         """Mark dosings that never ended (power loss, crash) as aborted."""

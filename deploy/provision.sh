@@ -363,6 +363,10 @@ if install_file "${DEPLOY}/udev/90-hector-input.rules" /etc/udev/rules.d/90-hect
     run udevadm settle --timeout=10
 fi
 
+# no "translate this page?" bubble over the drinks (seen by Chromium at its next start)
+run mkdir -p /etc/chromium/policies/managed
+install_file "${DEPLOY}/chromium/hector.json" /etc/chromium/policies/managed/hector.json 0644 || true
+
 # the journal may not grow without limit on a small card
 run mkdir -p /etc/systemd/journald.conf.d
 if [ "$DRY_RUN" = 0 ]; then

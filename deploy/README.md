@@ -133,6 +133,7 @@ sudo /opt/hector9000/backend/deploy/migrate-data.sh import hector-data.tar.gz
 |---|---|
 | `HECTOR_ADMIN_PASSWORD` | Passwort des Admin-Dashboards. Leer: der Stats-Server erzeugt beim ersten Start eines und legt es in `/var/lib/hector9000/stats/admin_password` ab (anzeigen: Wartungsmenü Punkt 7 oder `sudo hector-maint --password`) |
 | `HECTOR_ADMIN_REMOTE` | `0` = Dashboard nur vom Gerät selbst (z. B. per SSH-Tunnel); Standard: aus dem Netz erreichbar |
+| `HECTOR_SHARE_URL`, `HECTOR_SHARE_PASSWORD` | Live-Kopie der Getränke-Statistik in einem freigegebenen Nextcloud-Ordner; leer = aus. Der Link ist ein Geheimnis. Siehe [`../docs/stats.md`](../docs/stats.md) |
 | `HECTOR_MATRIX_HOMESERVER`, `HECTOR_MATRIX_ROOM`, `HECTOR_MATRIX_TOKEN` | Matrix-Benachrichtigung bei Fehlern; leer = aus. Auch im Admin-Dashboard (Reiter „Chat“) einstellbar; das dort Gespeicherte (`/var/lib/hector9000/stats/notify.json`) hat Vorrang |
 
 `HECTOR_STATE_DIR` und `HECTOR_DB` setzt die Unit selbst (`/var/lib/hector9000/stats`, `/var/lib/hector9000/hector/h9k.db`). Eine Zeile
