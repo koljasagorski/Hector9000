@@ -357,6 +357,8 @@ class StatsShare:
         text = self._build("Readme.md", summary, self.store._dose_rows(), now, stats or {})
         if text and not self._put("Readme.md", text.encode("utf-8", "replace"), re.sub(r"(?m)^Stand: .*$", "", text), sign_of_life):
             locked.append("Readme.md")
+        if sign_of_life:
+            self.last = now                      # it was given, even if a locked file is still waiting
         if locked:
             raise OSError("open in the cloud: " + ", ".join(locked))
 

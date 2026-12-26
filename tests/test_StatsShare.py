@@ -366,6 +366,11 @@ def test_a_file_that_is_open_in_the_cloud_waits(cloud, store):
     cloud.locked = ("getraenke.csv",)
     drink(store)
     assert not s.step() and "| Gin & Tonic | 1 |" in cloud.files["Readme.md"].decode() and s.status()["failing"]
+    cloud.puts.clear()
+    for _ in range(share.REFRESH_S // share.RETRY_S + 5):      # open for longer than a sign of life
+        clock["now"] += share.RETRY_S + 1
+        assert not s.step()
+    assert cloud.puts == ["statistik.json", "Readme.md"]
     cloud.locked = ()
     clock["now"] += share.RETRY_S + 1
     cloud.puts.clear()

@@ -153,13 +153,14 @@ def drinks(rows, counters, rename):
             e["durations"].append(r["duration_s"])
         if r["first_pour_s"] is not None:
             e["waits"].append(r["first_pour_s"])
+    watched = any(kind.startswith("ui:") for kind in counters)      # an old interface reports nothing: unknown, not 0
     return sorted(({
-        "name": name, "opened": e["opened"], "ordered": e["ordered"],
+        "name": name, "opened": e["opened"] if watched else None, "ordered": e["ordered"] if watched else None,
         "conversion_pct": min(100.0, ratio_pct(e["ordered"], e["opened"])) if e["opened"] else None,
         "decide_s": rounded(e["decide"] / e["ordered"]) if e["ordered"] and e["decide"] else None,
         "made": e["made"], "aborted": e["aborted"], "abort_pct": ratio_pct(e["aborted"], e["all"]),
         "avg_s": rounded(mean(e["durations"])), "first_pour_s": rounded(mean(e["waits"]))}
-        for name, e in out.items()), key=lambda d: (-d["made"], -d["opened"], d["name"]))
+        for name, e in out.items()), key=lambda d: (-d["made"], -(d["opened"] or 0), d["name"]))
 
 
 def aborts(rows, names):

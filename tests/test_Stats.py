@@ -772,3 +772,22 @@ def test_vital_signs_are_added_up_per_day(store):
     empty = StatsStore(":memory:").public_stats(now)["machine"]
     assert all(empty[k] is None for k in ("uptime_pct", "running_h", "temp_peak_c", "wifi_avg_dbm", "sd_written_gb",
                                           "sd_mb_per_day", "net_gb", "updates", "service_restarts", "power_ons"))
+
+
+def test_a_renamed_drink_has_its_new_name_while_it_is_made(store):
+    notices = []
+    rec = StatsRecorder(store, on_notice=lambda kind, text: notices.append((kind, text)))
+    rec.handle("Hector9000/event/dose", json.dumps({"drink_id": 4, "drink": "Moscow Mule", "ingredients": PLAN}), 1000)
+    assert rec.live["drink"] == "Kiew Mule"
+    again = StatsRecorder(store)                         # restarted in the middle of it
+    again.resume(1005)
+    assert again.live["drink"] == "Kiew Mule"
+    rec.handle("Hector9000/event/dose_done", json.dumps({"drink_id": 4, "status": "ok", "duration_s": 20}), 1020)
+    assert notices == [("dose_ok", "Kiew Mule")]
+
+
+def test_nothing_is_said_about_the_display_if_it_never_reported(rec, store):
+    start(rec, 1000)
+    done(rec, 1020)
+    d, = store.public_stats(2000, tz=UTC)["drinks"]
+    assert (d["opened"], d["ordered"], d["conversion_pct"], d["made"]) == (None, None, None, 1)

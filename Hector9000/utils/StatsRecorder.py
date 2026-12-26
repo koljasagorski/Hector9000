@@ -21,6 +21,7 @@ import json
 import re
 
 from Hector9000.utils import Events
+from Hector9000.utils.StatsStore import drink_name
 
 STALE_DOSE_S = 150         # a dose without any sign of life this long was aborted
 RATE_WINDOW_S = 60.0
@@ -84,7 +85,7 @@ class StatsRecorder:
 
     def _set_live(self, state, drink=None, progress=0, since=None):
         # step: what is happening right now, None with an older controller
-        self.live = {"state": state, "drink": drink, "progress": progress, "since": since, "step": None}
+        self.live = {"state": state, "drink": drink_name(drink), "progress": progress, "since": since, "step": None}
 
     # ---------------------------------------------------------- dispatcher --
     def handle(self, topic, payload, now, retained=False):
@@ -166,7 +167,7 @@ class StatsRecorder:
         if self.session:
             self.store.finish_dose(self.session["id"], now, "aborted")
             self.on_error("warning", "dosing", "Dosierung von %s nicht beendet (%s)" % (
-                self.session["drink"], reason))
+                drink_name(self.session["drink"]), reason))
             self.session = None
 
     def _dose_start(self, data, now):
@@ -282,7 +283,7 @@ class StatsRecorder:
         self.store.finish_dose(s["id"], ended, status, duration, failed, abort_s)
         self.session = None
         self._set_live("idle")
-        self.on_notice("dose_" + status, s["drink"])
+        self.on_notice("dose_" + status, drink_name(s["drink"]))
 
     # ------------------------------------------------------------ display --
     def _ui(self, data, now):
