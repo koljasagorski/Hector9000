@@ -70,8 +70,8 @@ drink_list = [
         "name": "Tschunk",
         "color": "#FF9000",
         "recipe": [
-            ("ingr", "rum", 40),
-            ("ingr", "mate", 120)
+            ("ingr", "rum", 20),
+            ("ingr", "mate", 140)
         ]
     }, {
         "name": "Caipirinha",
