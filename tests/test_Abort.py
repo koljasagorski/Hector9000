@@ -667,3 +667,70 @@ def test_progress_keeps_a_long_pour_alive_and_the_abort_ends_the_wait(monkeypatc
     res = remote.valve_dose(1, 40)                  # no return: the last progress is the amount
     assert res["result"] == "aborted" and res["ml"] >= 7
     assert 0.75 < time.monotonic() - start < 1.5
+
+
+# --------------------------------------------------- maintenance: one valve --
+def forward(server):
+    """What the broker does: the order of the live client reaches the main client."""
+    topic, payload, qos = [m for m in server.live.sent if m[0] == "pump_valve"][-1]
+    assert qos == 1
+    server.on_message(Client(), None, Msg("Hardware/" + topic, payload.encode()))
+
+
+def pump_states(server):
+    return [(d["valve"], d["state"], d.get("result")) for d in server.live.got("Hector9000/pumpValve/return")]
+
+
+def test_one_valve_is_opened_and_pumped_until_the_stop(rig, server):
+    server.on_live_message(server.live, None, Msg("pumpValve", b"4"))
+    thread = threading.Thread(target=forward, args=(server,), daemon=True)
+    thread.start()
+    wait_for(lambda: rig.open)
+    assert rig.pump and rig.open == {3}                 # position 4 = index 3
+    assert server.live.got("Hector9000/pumpValve/return") == [{"valve": 4, "state": "on", "s": 30}]
+    start = time.monotonic()
+    server.on_live_message(server.live, None, Msg("abort", b"1"))
+    assert_stopped(rig, start)
+    thread.join(2)
+    assert pump_states(server) == [(4, "on", None), (4, "off", "aborted")]
+    assert {what for _, what, _ in rig.changes} == {"pump", 3}
+
+
+def test_a_valve_closes_by_itself_and_the_next_one_works(rig, server, monkeypatch):
+    monkeypatch.setattr(server, "PUMP_S", 0.05)
+    for n in (b"1", b"12"):
+        server.on_live_message(server.live, None, Msg("pumpValve", n))
+        forward(server)
+        assert rig.dry
+    assert pump_states(server) == [(1, "on", None), (1, "off", "ok"), (12, "on", None), (12, "off", "ok")]
+
+
+def test_an_order_that_had_to_wait_does_not_start_by_surprise(rig, server, monkeypatch):
+    monkeypatch.setattr(server, "PUMP_LATE_S", 0.02)
+    server.on_live_message(server.live, None, Msg("pumpValve", b"4"))
+    time.sleep(0.03)
+    forward(server)
+    assert not rig.changes and pump_states(server) == [(4, "off", "busy")]
+
+
+def test_a_stop_before_the_valve_opens_counts(rig, server):
+    server.on_live_message(server.live, None, Msg("pumpValve", b"4"))
+    server.on_live_message(server.live, None, Msg("abort", b"1"))
+    forward(server)
+    assert not any(on for _, _, on in rig.changes) and pump_states(server)[-1] == (4, "off", "aborted")
+
+
+def test_nonsense_and_old_orders_pump_nothing(rig, server):
+    for payload in (b"0", b"13", b"-1", b"", b"4,5", b"abc", b"\xff", b"4\n"):
+        server.on_live_message(server.live, None, Msg("pumpValve", payload))
+    server.on_live_message(server.live, None, Msg("pumpValve", b"4", retain=True))
+    assert server.live.sent == [] and not rig.changes
+
+
+def test_a_broken_valve_is_reported(rig, server):
+    def broken(channel, opening):
+        raise OSError("i2c")
+    server.on_live_message(server.live, None, Msg("pumpValve", b"4"))
+    rig.before_write = broken
+    forward(server)
+    assert not rig.pump and pump_states(server)[-1] == (4, "off", "error")

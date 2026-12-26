@@ -116,9 +116,9 @@ def test_errors_are_stored_and_forwarded(rec, store, errors):
 
 
 def test_actions_become_maintenance_events(rec, store):
-    for topic in ("cleanMe", "dryMe", "system/reboot", "openAllValves"):
+    for topic in ("cleanMe", "dryMe", "system/reboot", "openAllValves", "pumpValve"):
         rec.handle("Hector9000/" + topic, "true", 10)
-    assert sorted(e["kind"] for e in store.recent_events()) == ["clean", "dry", "reboot", "valves_open"]
+    assert sorted(e["kind"] for e in store.recent_events()) == ["clean", "dry", "pump_valve", "reboot", "valves_open"]
 
 
 def test_retained_and_foreign_messages_are_ignored(rec, store):
@@ -995,8 +995,8 @@ def test_made_up_names_cannot_hide_the_machines_own_counters(store, monkeypatch)
     store.add_event(2000, "clean")
     store.add_sample(2000, cpu_temp=50.0)
     kinds = {r["kind"] for r in store._all("SELECT kind FROM counters")}
-    assert {"event:clean", "temp", "up", "ui:other"} <= kinds
-    assert sum(k.startswith("ui:") for k in kinds) <= 21
+    assert {"event:clean", "temp", "up"} <= kinds
+    assert sum(k.startswith("ui:") for k in kinds) <= 20
 
 
 def test_steps_cannot_start_more_drinks_than_the_dose_limit(rec, store):

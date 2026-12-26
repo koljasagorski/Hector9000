@@ -33,6 +33,7 @@ else:
 
 MainTopic = "Hector9000/Hardware/"
 AbortTopic = "Hector9000/" + mqttTopics.APITopics.abort
+PumpTopic = "Hector9000/" + mqttTopics.APITopics.pumpValve
 MQTTIP = "localhost"
 MQTTPORT = 1883
 co = HC.config
@@ -187,6 +188,8 @@ def do_ping(num, retract):
 
 DRY_STEPS = [(True, 20)]
 CLEAN_STEPS = [(True, 10)] + [(False, 1), (True, 10)] * 5 + [(False, 10)]
+PUMP_S = 30             # maintenance: one valve runs at most this long, if nobody stops it
+PUMP_LATE_S = 3         # an order that had to wait longer (drink, cleaning) must not start by surprise
 last_abort = 0.0        # time.monotonic(), the same clock in every process of this machine
 
 
@@ -197,15 +200,47 @@ def do_flush(payload, steps, pump):
     ordered = float(ordered) if ordered else 0.0
     if not live.is_connected():
         error("no cleaning without a working abort")
-        return
+        return False
     if ordered > last_abort:
         hector.clear_abort()
     if ordered <= last_abort:       # also an abort that came while the latch was cleared
         log("skipped valve %s: aborted" % valve)
-        return
+        return False
     log("flush valve %s" % valve)
-    if not hector.flush(int(valve), steps, pump):
+    done = hector.flush(int(valve), steps, pump)
+    if not done:
         log("flush valve %s: aborted" % valve)
+    return done
+
+
+def order_pump(payload):
+    """Runs in the thread of the live client: takes the time and lines up behind what the main client does."""
+    if not re.fullmatch(rb"[1-9]|1[0-2]", payload):
+        error("Wrong payload in pumpValve")
+        return
+    live.publish(MainTopic + mqttTopics.HardwareTopics.pump_valve,
+                 "%d,%.6f" % (int(payload) - 1, time.monotonic()), qos=1)
+
+
+def do_pump_valve(payload):
+    """Maintenance: opens one valve and pumps until the abort, at most PUMP_S."""
+    valve, ordered = payload.split(",")
+
+    def tell(state, **more):
+        live.publish(PumpTopic + "/return", json.dumps(dict(valve=int(valve) + 1, state=state, **more)), qos=1)
+
+    if time.monotonic() - float(ordered) > PUMP_LATE_S:
+        log("skipped valve %s: ordered too long ago" % valve)
+        tell("off", result="busy")
+        return
+    tell("on", s=PUMP_S)
+    result = "error"
+    try:
+        result = "ok" if do_flush(payload, [(True, PUMP_S)], pump=True) else "aborted"
+    except Exception:
+        error(traceback.format_exc())
+    finally:
+        tell("off", result=result)
 
 
 def on_message(client, userdata, msg):
@@ -278,6 +313,8 @@ def on_message(client, userdata, msg):
         do_flush(msg.payload.decode("utf-8"), CLEAN_STEPS, pump=True)
     elif topic == mqttTopics.HardwareTopics.dryMe:
         do_flush(msg.payload.decode("utf-8"), DRY_STEPS, pump=False)
+    elif topic == mqttTopics.HardwareTopics.pump_valve:
+        do_pump_valve(msg.payload.decode("utf-8"))
     else:
         warning("Unknown topic")
 
@@ -292,7 +329,7 @@ def on_subscribe(client, userdata, mid, granted_qos):
 
 
 def on_live_connect(client, userdata, flags, rc):
-    client.subscribe(AbortTopic, qos=1)
+    client.subscribe([(AbortTopic, 1), (PumpTopic, 1)])
 
 
 def do_abort():
@@ -307,7 +344,11 @@ def do_abort():
 
 
 def on_live_message(client, userdata, msg):
-    if not msg.retain:
+    if msg.retain:
+        return
+    if msg.topic == PumpTopic:
+        order_pump(msg.payload)
+    else:
         do_abort()
 
 

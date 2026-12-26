@@ -7,7 +7,7 @@
 
     var TABS = [["overview", "Übersicht"], ["errors", "Fehler"], ["bottles", "Flaschen"],
         ["actions", "Aktionen"], ["chat", "Chat"], ["system", "System"], ["history", "Verlauf"]];
-    var KINDS = { boot: "Start", clean: "Reinigung", dry: "Trocknung", valves_open: "Ventile auf", valves_close: "Ventile zu",
+    var KINDS = { boot: "Start", clean: "Reinigung", dry: "Trocknung", pump_valve: "Auslass gepumpt", valves_open: "Ventile auf", valves_close: "Ventile zu",
         reboot: "Neustart", kiosk_exit: "Kiosk verlassen", doom: "Doom", service: "Dienst", admin: "Admin",
         power_on: "Eingeschaltet", update: "Update" };
     var TAPS = { start: "Oberfläche gestartet", wake: "jemand kommt", open: "angesehen", back: "zurück", order: "bestellt", abort: "abgebrochen",

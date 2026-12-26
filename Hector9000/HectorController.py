@@ -360,6 +360,8 @@ class HectorController:
                 ordered = time.monotonic()
                 for i in range(12):
                     self.hector.dry(i, ordered)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.pumpValve:
+                pass        # HectorServer takes it itself: this loop would handle it only after a drink
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.openAllValves:
                 self.hector.all_valve_open()
                 pass

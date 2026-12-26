@@ -47,7 +47,7 @@ STATUS = {"ok": "fertig", "partial": "unvollständig", "failed": "fehlgeschlagen
           "aborted": "abgebrochen", "running": "läuft"}
 RESULT = {"ok": "ok", "timeout": "Zeitlimit", "aborted": "abgebrochen", "arm": "Arm nicht in Position",
           "offline": "Hardware nicht verbunden", "error": "Fehler"}
-EVENTS = {"boot": "Start", "clean": "Reinigung", "dry": "Trocknung", "valves_open": "Ventile auf",
+EVENTS = {"boot": "Start", "clean": "Reinigung", "dry": "Trocknung", "pump_valve": "Auslass gepumpt", "valves_open": "Ventile auf",
           "valves_close": "Ventile zu", "reboot": "Neustart", "kiosk_exit": "Kiosk verlassen", "doom": "Doom",
           "service": "Dienst", "admin": "Admin", "power_on": "Eingeschaltet", "update": "Update"}
 TAPS = {"start": "Oberfläche gestartet", "wake": "jemand kommt", "open": "Getränk angesehen", "back": "zurück",

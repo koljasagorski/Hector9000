@@ -11,6 +11,8 @@ class APITopics:
     ring = "ring"
     doseDrink = "doseDrink"
     abort = "abort"                     # stop pouring at once, any payload, never retained
+    pumpValve = "pumpValve"             # position 1..12: open it and pump (maintenance) until abort, at most
+                                        # HectorServer.PUMP_S; pumpValve/return tells "on" and "off"
     cleanMe = "cleanMe"
     dryMe = "dryMe"
     openAllValves = "openAllValves"
@@ -40,6 +42,7 @@ class HardwareTopics:
     clean_and_exit = "clean_and_exit"
     cleanMe = "cleanMe"
     dryMe = "dryMe"
+    pump_valve = "pump_valve"           # index,time of the order (HectorServer to itself)
     reset = "reset"
 
 

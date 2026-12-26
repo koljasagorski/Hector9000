@@ -43,6 +43,7 @@ UI_ACTIONS = {"start": None, "wake": None, "open": _DRINK, "back": _DRINK, "orde
 ACTION_KINDS = {
     "cleanMe": "clean",
     "dryMe": "dry",
+    "pumpValve": "pump_valve",
     "openAllValves": "valves_open",
     "closeAllValves": "valves_close",
     "system/reboot": "reboot",
