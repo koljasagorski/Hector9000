@@ -50,6 +50,8 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
                 self._pressed = now
             self._last_abort = now
             self._aborted = True
+        elif topic == self.ResumeTopic:
+            self._resume = payload
         elif topic == "drink_start/return":
             if payload == self._drink:
                 self._started = payload
@@ -71,7 +73,7 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
     def on_connect(self, client, userdata, flags, rc):
         # all with QoS 1: the broker keeps the order only among messages of the same QoS
         self.client.subscribe([(topic, 1) for topic in (
-            *self.OrderTopics, self.AbortTopic,
+            *self.OrderTopics, self.AbortTopic, self.ResumeTopic,
             self.MainTopic + "drink_start/return",
             self.MainTopic + "valve_dose/progress", self.MainTopic + "valve_dose/return",
             self.MainTopic + "scale_readout/return", self.MainTopic + "arm_position/return")])
@@ -86,6 +88,7 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
             mqttTopics.APITopics.doseDrink, mqttTopics.APITopics.cleanMe,
             mqttTopics.APITopics.dryMe, mqttTopics.APITopics.openAllValves)]
         self.AbortTopic = "Hector9000/" + mqttTopics.APITopics.abort
+        self.ResumeTopic = "Hector9000/" + mqttTopics.APITopics.dose_resume
         self.mqttip = "localhost"
         self.mqttport = 1883
         self._changed = threading.Condition()   # guards everything below
@@ -93,7 +96,7 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
         self._aborted = False
         self._drink = self._started = None
         self._seq = int(time.time())    # not the same numbers again after a restart
-        self._dose = self._progress = None
+        self._dose = self._progress = self._resume = None
         self._answers = {}
         self._offline = False                   # the server fell silent; drink_start tries again
         self.client.connect(self.mqttip, self.mqttport, 60)
@@ -131,6 +134,16 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
     def is_aborted(self):
         with self._changed:
             return self._aborted
+
+    def wait_refill(self, seconds, first=False):
+        """The answer of the people while a bottle is changed: "go", "skip", "aborted", None = none yet.
+        first: forget what was pressed before (a second tap on the button of the last pause)."""
+        with self._changed:
+            if first:
+                self._resume = None
+            self._changed.wait_for(lambda: self._aborted or self._resume in ("go", "skip"), seconds)
+            answer, self._resume = self._resume, None
+            return "aborted" if self._aborted else answer if answer in ("go", "skip") else None
 
     def light_on(self):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.light_on)

@@ -35,7 +35,7 @@ TOPIC_DOOM = PREFIX + "event/doom"
 TOPIC_STATUS = PREFIX + "status/"
 
 LEVELS = ("info", "warning", "error", "critical")
-PHASES = ("arm_out", "pour", "poured", "aborted", "arm_in", "end")
+PHASES = ("arm_out", "pour", "poured", "refill", "aborted", "arm_in", "end")
 STATUSES = ("ok", "partial", "failed", "aborted")
 
 # nobody should be able to flood the database through MQTT
@@ -61,10 +61,11 @@ def dose_started(drink_id, name, alcohol, cup_ml, plan, now=None):
     })
 
 
-def step_event(phase, drink_id, drink, steps, step=0, ing=None, dosed=None, status=None, now=None):
+def step_event(phase, drink_id, drink, steps, step=0, ing=None, dosed=None, status=None, had=0, now=None):
     """One phase of a drink, in this order: arm_out, (pour, poured) per ingredient, [aborted,]
     arm_in, end. ing: entry of the plan (pour, poured), dosed: HectorAPI.dose_result (poured),
-    status: how the drink ended (end)."""
+    status: how the drink ended (end). A bottle that runs empty: poured, refill (repeated while the
+    machine waits), then pour and poured again for the rest; had: ml that were in the glass before."""
     if phase not in PHASES:
         raise ValueError("unknown phase %r" % phase)
     data = {"phase": phase, "drink_id": int(drink_id), "drink": _text(drink),
@@ -72,6 +73,8 @@ def step_event(phase, drink_id, drink, steps, step=0, ing=None, dosed=None, stat
     if ing:
         data.update(code=_text(ing["code"], 50), name=_text(ing["name"], 100),
                     valve=int(ing["valve"]), ml=int(ing["ml"]))
+    if had:
+        data["had"] = int(had)
     if dosed:
         data.update(poured_ml=dosed["ml"], duration_s=dosed["s"], first_s=dosed["first_s"],
                     result=dosed["result"])

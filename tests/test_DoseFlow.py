@@ -93,7 +93,8 @@ class UI:
 @pytest.fixture(scope="module")
 def hector(tmp_path_factory):
     cwd = tmp_path_factory.mktemp("hector")         # h9k.db is created in the working directory
-    env = dict(os.environ, PYTHONPATH=ROOT, PYTHONUNBUFFERED="1", HECTOR_SIM="1", HECTOR_SIM_SPEED="10")
+    env = dict(os.environ, PYTHONPATH=ROOT, PYTHONUNBUFFERED="1", HECTOR_SIM="1", HECTOR_SIM_SPEED="10",
+               HECTOR_SIM_EMPTY=str(cwd / "empty"))
     logs = {name: open(str(cwd / name), "w+") for name in ("server.log", "controller.log")}
     ui = UI()
     procs = [subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -143,6 +144,40 @@ def test_a_normal_drink_live(hector):
             and at["pour", longest] < t < at["poured", longest] - 0.3]
     hector.wait(lambda: hector.all("Hardware/ping"), 2, "the bell")
     assert hector.all("LEDStrip/drinkfinish")
+
+
+def test_an_empty_bottle_waits_for_people(hector):
+    """The real server and controller: pause, a stale tap, a new bottle, then an abort in the pause."""
+    empty = os.path.join(hector.cwd, "empty")
+    open(empty, "w").close()
+    try:
+        hector.send("dose_resume", "go")            # nobody waits: must not answer the next pause
+        time.sleep(0.5)
+        hector.order()
+        hector.wait(lambda: hector.steps("refill"), 12, "refill")
+        time.sleep(1)
+        assert len(hector.steps("pour")) == 1 and not hector.steps("arm_in")
+        assert json.loads(hector.all("event/bottles")[-1])["drinks"][str(NUMBER)]
+        os.remove(empty)
+        hector.send("dose_resume", "go")
+        assert hector.done(20)["status"] == "ok"
+        first = [s for s in hector.steps("poured") if s["step"] == 1]
+        assert [s["result"] for s in first] == ["timeout", "ok"] and sum(s["poured_ml"] for s in first) == ML[0]
+        assert json.loads(hector.all("event/bottles")[-1]) == {"empty": [], "drinks": {}}
+        assert len(hector.all("event/refilled")) == 1
+
+        open(empty, "w").close()
+        hector.order()
+        hector.wait(lambda: hector.steps("refill"), 12, "refill")
+        hector.abort_like_the_ui()
+        assert hector.done()["status"] == "aborted" and len(hector.steps("pour")) == 1
+        os.remove(empty)
+        hector.order()                              # the next drink clears the bottle
+        assert hector.done()["status"] == "ok"
+        assert json.loads(hector.all("event/bottles")[-1])["empty"] == []
+    finally:
+        if os.path.exists(empty):
+            os.remove(empty)
 
 
 def test_abort_in_the_middle_of_an_ingredient_then_the_next_drink_works(hector):
