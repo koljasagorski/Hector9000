@@ -29,10 +29,12 @@
         var left = {}, out = [];
         s.consumption.ingredients.forEach(function (c) { left[c.code] = c; });
         if (s.bottles.length) {
+            var hints = s.bottles.filter(function (b) { return b.hint; });
             out.push(card("Zapfstellen", H.num(s.pouring.count) + " Zapfungen", [
+                hints.length ? h("p", {}, [].concat.apply([], hints.map(function (b) {      // above the table: a phone cuts off the last columns
+                    return [b.name + ": ", H.pill(H.HINTS[b.hint], b.hint === "slow" ? "warning" : "error"), " "]; }))) : null,
                 H.table(["Platz", "Zutat", "Fluss", "Trend", "Erster Tropfen", "Genauigkeit", "Zeitlimit"], s.bottles.map(function (b) {
-                    return [b.valve === null ? "–" : String(b.valve),
-                        b.hint ? h("span", {}, [b.name + " ", H.pill(H.HINTS[b.hint], b.hint === "slow" ? "warning" : "error")]) : b.name, H.withUnit(b.flow_ml_s, "ml/s", 1), H.signed(b.flow_trend_pct, " %"),
+                    return [b.valve === null ? "–" : String(b.valve), b.name, H.withUnit(b.flow_ml_s, "ml/s", 1), H.signed(b.flow_trend_pct, " %"),
                         H.withUnit(b.first_drop_s, "s", 1), b.accuracy_pct === null ? "–" : H.pct(b.accuracy_pct), H.num(b.timeouts) + "×"];
                 })),
                 h("p", { class: "note", text: "Gemessen mit der Waage. Trend: die letzten 5 Zapfungen gegen die davor. Genauigkeit: gemessene durch geplante Menge. Zeitlimit: so oft kam zu wenig." })
@@ -175,7 +177,8 @@
             main.appendChild(card("Wann ist was los?", "Wochentag × Uhrzeit", [H.heatmap(s.heatmap)]));
 
             // -------------------------------------------------- ingredients
-            main.appendChild(card("Zutaten", H.num(s.by_ingredient.reduce(function (a, i) { return a + i.ml; }, 0) / 1000, 1) + " l verbraucht", [
+            var used = s.by_ingredient.reduce(function (sum, i) { return sum + i.ml; }, 0);     // with what aborted drinks took
+            main.appendChild(card("Zutaten", H.num(used / 1000, 1) + " l verbraucht", [
                 H.hbars(s.by_ingredient.slice(0, 14).map(function (i) {
                     return { label: i.name, value: i.ml, text: i.ml >= 1000 ? H.num(i.ml / 1000, 1) + " l" : i.ml + " ml",
                         alc: i.alcohol, title: i.name + ": " + i.uses + " Mal verwendet, " + H.num(i.share, 1) + " %" };

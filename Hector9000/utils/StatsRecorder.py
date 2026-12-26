@@ -21,7 +21,7 @@ import json
 import re
 
 from Hector9000.utils import Events
-from Hector9000.utils.StatsStore import drink_name
+from Hector9000.utils.StatsStore import drink_name, renamed
 
 STALE_DOSE_S = 150         # a dose without any sign of life this long was aborted
 RATE_WINDOW_S = 60.0
@@ -56,6 +56,11 @@ def number(value, low, high):
     """value if it is a plain number in that range, else None"""
     ok = isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
     return value if ok else None
+
+
+def label(value, length=100):
+    """A name on one line: control characters only serve to hide something (like a formula in a CSV file)."""
+    return re.sub(r"[\x00-\x1f\x7f]", "", str(value))[:length]
 
 
 class StatsRecorder:
@@ -153,9 +158,10 @@ class StatsRecorder:
         """This service was restarted while a drink was being made: go on with that drink."""
         row = self.store.running_dose(now - STALE_DOSE_S)
         if row:
+            plan = json.loads(row["planned"] or "[]")
+            # without a plan only the plain request was there: event/dose is still to come (or an old controller)
             self.session = {"id": row["id"], "id_drink": row["drink_id"], "drink": row["drink"],
-                            "start": row["ts"], "last": now, "structured": True,
-                            "plan": json.loads(row["planned"] or "[]")}
+                            "start": row["ts"], "last": now, "structured": bool(plan), "plan": plan, "resumed": True}
             self._set_live("dosing", row["drink"], 0, row["ts"])
 
     @staticmethod
@@ -181,14 +187,15 @@ class StatsRecorder:
             ml = int(ing.get("ml", 0))
             if not 0 <= ml <= 2000:
                 continue
-            plan.append({"code": str(ing.get("code", "?"))[:50], "name": str(ing.get("name", ""))[:100],
+            plan.append({"code": label(ing.get("code", "?"), 50), "name": label(ing.get("name", "")),
                          "ml": ml, "alcohol": bool(ing.get("alcohol"))})
-        name = str(data.get("drink") or self.drink_names.get(drink_id) or "Drink #%d" % drink_id)[:100]
+        name = label(data.get("drink") or self.drink_names.get(drink_id) or "Drink #%d" % drink_id)
         alcohol = bool(data.get("alcohol"))
         cup = int(data.get("cup_ml", 0)) or None
 
-        s = self.session
-        if s and s["id_drink"] == drink_id and s["structured"] and data.get("ts") == s["start"]:
+        s, sent = self.session, data.get("ts")
+        if s and s["id_drink"] == drink_id and (sent is not None and sent == s.get("sent") or
+                                                s.get("resumed") and s["plan"] and abs(now - s["start"]) < 10):
             return            # the broker delivers a message again if this service stopped while handling it
         if s and s["id_drink"] == drink_id and not s["structured"] and now - s["start"] < 10:
             # the plain doseDrink request arrived first: complete that dose
@@ -198,6 +205,7 @@ class StatsRecorder:
             self._set_live("dosing", name, 0, s["start"])
         else:
             self._open(now, arrived, drink_id, name, alcohol, cup, plan)
+        self.session["sent"] = sent
 
     def _open(self, now, arrived, drink_id, name, alcohol, cup, plan, structured=True):
         self._close_stale(now, "neue Dosierung")
@@ -214,7 +222,7 @@ class StatsRecorder:
             return
         if self.session and self.session["id_drink"] == drink_id and now - self.session["start"] < 10:
             return            # structured event follows (or already came)
-        name = self.drink_names.get(drink_id, "Drink #%d" % drink_id)
+        name = label(self.drink_names.get(drink_id, "Drink #%d" % drink_id))
         self._open(now, now, drink_id, name, False, None, [], structured=False)
 
     def _step(self, data, now):
@@ -227,14 +235,14 @@ class StatsRecorder:
         if not self.session or self.session["id_drink"] != drink_id:
             if phase not in STARTING_PHASES:
                 return
-            if not self._allowed("dose", now):
+            if not self._allowed("dose", arrived):
                 return
             # the start of this drink was missed: better an incomplete drink than a lost amount
-            name = str(data.get("drink") or self.drink_names.get(drink_id) or "Drink #%d" % drink_id)[:100]
+            name = label(data.get("drink") or self.drink_names.get(drink_id) or "Drink #%d" % drink_id)
             self._open(now, arrived, drink_id, name, False, None, [])
         s = self.session
         s.update(structured=True, last=arrived)
-        step, name = number(data.get("step"), 1, 100), str(data.get("name") or data.get("code") or "")[:100]
+        step, name = number(data.get("step"), 1, 100), label(data.get("name") or data.get("code") or "")
         self.live["step"] = {"phase": phase, "step": step, "steps": number(data.get("steps"), 1, 100),
                              "name": name or None, "ml": number(data.get("ml"), 0, MAX_ML)}
         if phase == "aborted":
@@ -242,7 +250,7 @@ class StatsRecorder:
         elif phase == "pour":
             s.setdefault("first_pour", now)
         elif phase == "poured" and step:
-            code = str(data.get("code") or "?")[:50]
+            code = label(data.get("code") or "?", 50)
             duration = number(data.get("duration_s"), 0, 3600)
             begin = s.setdefault("first_pour", now - (duration or 0))
             poured = number(data.get("poured_ml"), -MAX_ML, MAX_ML)      # an empty scale can read a bit below 0
@@ -279,7 +287,7 @@ class StatsRecorder:
         status = data.get("status")
         if status not in ("ok", "partial", "failed", "aborted"):
             return
-        failed = [str(f)[:50] for f in (data.get("failed") or [])][:20]
+        failed = [label(f, 50) for f in (data.get("failed") or [])][:20]
         duration = min(max(float(data.get("duration_s") or 0), 0.0), 86400.0) or None
         ended = self._happened(data, now)
         abort_s = s.get("abort_s", duration or max(0.0, ended - s["start"])) if status == "aborted" else None
@@ -305,7 +313,7 @@ class StatsRecorder:
         source = str(data.get("source") or "unknown")[:50]
         message = str(data.get("message") or "")[:300]
         self.store.add_error(now, source, level, message)
-        self.on_error(level, source, message)
+        self.on_error(level, source, renamed(message))
 
     # ----------------------------------------------------------- services --
     def _status(self, name, payload, now):

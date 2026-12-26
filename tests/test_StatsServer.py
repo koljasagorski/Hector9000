@@ -262,6 +262,10 @@ def test_csv_export_escapes_formulas_and_rejects_unknown_tables(app):
     app.store.add_error(1, "x", "error", "=HYPERLINK(\"http://evil\")")
     status, headers, data = app.route("GET", "/api/admin/export?table=errors", basic())
     assert status == 200 and "'=HYPERLINK" in data.decode()
+    app.store.add_event(2, "admin", "\t=1+1")
+    app.store.add_event(3, "boot")
+    assert app.route("GET", "/api/admin/export?table=events", basic())[2].decode().splitlines()[1:] == [
+        "1,2.0,admin,'\t=1+1", "2,3.0,boot,"]
     assert headers["Content-Disposition"].startswith("attachment")
     assert app.route("GET", "/api/admin/export?table=sqlite_master", basic())[0] == 404
 

@@ -92,12 +92,13 @@ wird nicht übertragen und nicht gespeichert, auch kein falsches Kennwort.
 
 * **Gemessen statt geplant:** Gebucht wird, was die Waage gesehen hat, auch bei Abbruch und Zeitlimit. Hat die Waage nichts gemeldet, zählt eine
   gelungene Zapfung mit der geplanten Menge, jede andere mit 0. Ohne `event/step` (alter Controller) gilt wie früher der Plan, aber nur für fertige Getränke.
-* **Abgebrochene Getränke** zählen nicht als ausgeschenkt, ihre Menge aber als Verbrauch.
+* **Abgebrochene Getränke** zählen nicht als ausgeschenkt und nicht bei der Alkohol-Schätzung, ihre Menge aber als Verbrauch (Karte „Zutaten“, Flaschen).
 * **Stromausfall:** Jede Zapfung ist sofort fest auf der Karte (`synchronous=FULL`). Bedienungen des Displays sammeln sich höchstens 15 s im Speicher (oder
   bis zum nächsten Getränk), damit nicht jeder Tipp auf die Karte schreibt; beim Beenden des Dienstes werden sie gesichert.
 * **Was der Pi nicht sagt, bleibt leer** („–“), es wird kein Wert erfunden. Netz und Karte zählen nur, solange der Dienst läuft.
+  Abstürze zählt nur das schlanke OS (dort startet systemd jeden Dienst einzeln neu); auf dem alten Pi startet `start.sh` alles, dort bleibt das Feld leer.
 * **Umbenannte Getränke:** Aus „Moscow Mule“ wurde „Kiew Mule“. Alte Zeilen behalten ihren Namen in der Datenbank (und im CSV-Export des Dashboards),
-  angezeigt und gezählt werden sie unter dem neuen (`RENAMED` in `utils/StatsStore.py`).
+  angezeigt und gezählt werden sie überall unter dem neuen, auch in Störungstexten und im Chat (`RENAMED` in `utils/StatsStore.py`).
 * **Update und Rückweg:** Eine ältere `stats.db` wird beim Start ohne Verlust ergänzt, auch wenn der Strom dabei ausfällt. Eine ältere Version des
   Dienstes kann mit der neuen Datei weiterarbeiten. Die Tageszähler werden bei jedem Start aus den Zeilen nachgezählt, die größere Zahl gilt.
 
@@ -158,6 +159,8 @@ Normal ist „nur lokal“. Läuft der Dienst ohne Netzwerkadresse, steht dort �
   Dosierungen, 300 Schritte, 60 Fehler, 240 Bedienungen, 30 Glockenzeichen und 120 sonstige Ereignisse aufgezeichnet. Die Tabellen
   behalten nur die neuesten Zeilen (siehe oben, stündliches Aufräumen); bei normaler
   Nutzung wird das nie erreicht. Die Statistikseite zeigt dann die letzten 20 000 Drinks, die Tageszähler bleiben vollständig.
+  Namen, die über MQTT kommen, bekommen höchstens 300 eigene Zähler je Gruppe (Zutaten, angesehene Getränke, bestellte, …). Weitere
+  Zutaten zählen als „Sonstige“, weitere Namen vom Display nur in der Summe. Alle anderen Zähler sind davon nicht betroffen.
 * **Matrix-Token im Dashboard:** wird in `notify.json` (`0600`) abgelegt, ist nur schreibbar (kommt nie zurück in den
   Browser, nicht in `/api/admin/overview`, nicht in den Verlauf), ist an den eingetragenen Homeserver gebunden (andere
   Adresse = Token neu eingeben) und wird bei Eingabe über Klartext-HTTP mitgelesen, wenn jemand
