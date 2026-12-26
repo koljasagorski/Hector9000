@@ -11,7 +11,7 @@ drink_list = [
         "color": "#FFC000",
         "recipe": [("ingr", "mate", 50)]
     }, {
-        "name": "Moscow Mule",
+        "name": "Kiew Mule",
         "color": "#80FF20",
         "recipe": [
             ("ingr", "vodka", 60),
