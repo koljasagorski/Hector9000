@@ -996,7 +996,7 @@ def test_made_up_names_cannot_hide_the_machines_own_counters(store, monkeypatch)
     store.add_sample(2000, cpu_temp=50.0)
     kinds = {r["kind"] for r in store._all("SELECT kind FROM counters")}
     assert {"event:clean", "temp", "up"} <= kinds
-    assert sum(k.startswith("ui:") for k in kinds) <= 20
+    assert sum(k.startswith("ui:") for k in kinds) <= 21
 
 
 def test_steps_cannot_start_more_drinks_than_the_dose_limit(rec, store):

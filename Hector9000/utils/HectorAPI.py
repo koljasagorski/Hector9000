@@ -88,10 +88,6 @@ class HectorAPI(object, metaclass=abc.ABCMeta):
         """Returns a dose_result(). cback(ml, seconds) is called about twice a second meanwhile."""
         return dose_result("error")
 
-    def flush(self, index: int, steps, pump: bool = True):
-        """Cleaning and drying: steps = [(valve open?, seconds), ...]. False when it was aborted."""
-        raise NotImplementedError
-
     @abc.abstractmethod
     def finger(self, pos: int = 0):
         pass

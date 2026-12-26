@@ -48,6 +48,9 @@ def warning(message):
 
 class HectorHardware(api.HectorAPI):
 
+    # closing a valve: how long to go on when the I2C bus is disturbed, pause before the next try
+    CLOSE_S, CLOSE_PAUSE_S = 1.0, 0.03
+
     def __init__(self, cfg):
 
         log("initialization HectorHardware")
@@ -58,8 +61,14 @@ class HectorHardware(api.HectorAPI):
         # so that an abort gets it within milliseconds.
         self._lock = threading.RLock()
         self._aborted = threading.Event()   # latch: nothing is poured until clear_abort()
-        self._open_valve = None
+        self.open_valves = []               # every valve that is not known to be closed
         GPIO.setmode(GPIO.BOARD)
+
+        # setup air pump (GPIO)
+        self.pump = cfg["pump"]["MOTOR"]
+        # pump off; will be turned on with GPIO.OUT (?!?)
+        # First of all: a pin outlives the process, and everything below may fail.
+        GPIO.setup(self.pump, GPIO.IN)
 
         # setup scale (HX711)
         hx2 = cfg["hx711"]["CLK"]
@@ -108,11 +117,6 @@ class HectorHardware(api.HectorAPI):
         GPIO.setup(self.armDir, GPIO.OUT)
         GPIO.setup(self.arm, GPIO.IN)
         GPIO.setup(self.lightPin, GPIO.OUT)
-
-        # setup air pump (GPIO)
-        self.pump = cfg["pump"]["MOTOR"]
-        # pump off; will be turned on with GPIO.OUT (?!?)
-        GPIO.setup(self.pump, GPIO.IN)
 
     def getConfig(self):
         return self.config
@@ -205,18 +209,37 @@ class HectorHardware(api.HectorAPI):
         pos = self.valvePositions[index][1 - open]
         log("ch %d, pos %d" % (ch, pos))
         with self._lock:
-            if open:
-                self._open_valve = index    # before the write: it may fail half way
+            if open and index not in self.open_valves:
+                self.open_valves.append(index)      # before the write: it may fail half way
             self.pca.set_pwm(ch, 0, pos)
-            if not open and self._open_valve == index:
-                self._open_valve = None
+            if not open and index in self.open_valves:
+                self.open_valves.remove(index)
 
     def valve_close(self, index):
         log("close valve")
         self.valve_open(index, open=0)
 
-    def _pour_start(self, index, pump=True):
-        """Pump on and valve open, unless an abort came first. One step for abort()."""
+    def close_valves(self):
+        """Closes every valve that may be open, the last opened one first (the bottles are under pressure).
+        OSError: one stays open. It is not forgotten, the next call tries again."""
+        with self._lock:
+            todo = self.open_valves[::-1]
+        give_up = monotonic() + self.CLOSE_S
+        while todo:
+            index = todo.pop(0)
+            try:
+                if index in self.open_valves:
+                    self.valve_close(index)
+            except OSError as e:
+                if monotonic() > give_up:
+                    raise OSError("valve %d does not close: %s" % (index, e))
+                todo.append(index)
+            if todo:
+                sleep(self.CLOSE_PAUSE_S)
+
+    def pour_start(self, index, pump=True):
+        """Pump on and valve open, unless an abort came first (False). One step for abort().
+        Call close_valves() before: the pump feeds every open valve."""
         with self._lock:
             if self._aborted.is_set():
                 return False
@@ -225,48 +248,24 @@ class HectorHardware(api.HectorAPI):
             self.valve_open(index)
             return True
 
-    def _pour_stop(self, index=None):
-        """Pump off, then close valve `index` (default: the one that is open). Twice does no harm."""
+    def pour_stop(self):
+        """Pump off, then all valves closed. Twice does no harm."""
         self.pump_stop()            # GPIO only: needs neither the lock nor the I2C bus
         with self._lock:
-            self.pump_stop()        # again: _pour_start may just have switched it on
-            if index is None:
-                index = self._open_valve
-            if index is None:
-                return
-            for attempt in range(3):    # the bottle is under pressure, one I2C glitch must not keep it open
-                try:
-                    self.valve_close(index)
-                    return
-                except OSError as e:
-                    error("closing valve %d failed: %s" % (index, e))
-            raise OSError("valve %d does not close" % index)
+            self.pump_stop()        # again: pour_start may just have switched it on
+        self.close_valves()
 
     def abort(self):
         """Stop the liquid now and pour nothing until clear_abort(). For any thread, at any time."""
         self._aborted.set()
-        self._pour_stop()
+        self.pour_stop()
+
+    def pause(self, seconds):
+        """Sleeps, but not longer than until an abort."""
+        self._aborted.wait(seconds)
 
     def clear_abort(self):
         self._aborted.clear()
-
-    def flush(self, index, steps, pump=True):
-        """See HectorAPI. Whatever happens, the pump is off and the valve closed afterwards."""
-        if not 0 <= index < len(self.valveChannels):
-            error("there is no valve %d" % index)
-            return False
-        try:
-            for opened, seconds in steps:
-                if opened:
-                    if not self._pour_start(index, pump):
-                        return False
-                else:
-                    self.valve_close(index)
-                if self._aborted.wait(seconds):
-                    return False
-            return True
-        finally:
-            self._pour_stop(index)
 
     def valve_dose(self, index, amount, timeout=30, cback=None):
         """See HectorAPI. Whatever happens, the pump is off and the valve closed afterwards."""
@@ -280,9 +279,10 @@ class HectorHardware(api.HectorAPI):
             return api.dose_result("arm", 0)
         result, ml, first_s, t0 = "error", 0, None, None
         try:
+            self.close_valves()
             self.scale_tare()
             t0 = monotonic()
-            if self._pour_start(index):
+            if self.pour_start(index):
                 ml = None       # unknown until the first readout
                 sr: float = self.scale_readout()
                 # below -10 g the glass was lighter or gone when the scale was tared: count from there
@@ -324,7 +324,7 @@ class HectorHardware(api.HectorAPI):
         except Exception as e:
             error("dosing valve %d failed: %s: %s" % (index, type(e).__name__, e))
         finally:
-            self._pour_stop(index)
+            self.pour_stop()
         if result == "error" and self._aborted.is_set():
             result = "aborted"
         log("completed reset after dosing")

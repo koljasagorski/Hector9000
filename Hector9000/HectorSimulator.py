@@ -50,6 +50,7 @@ class HectorSimulator(api.HectorAPI):
         self.config = cfg
         self.speed = speed_from_env()
         self._aborted = threading.Event()   # latch as in HectorHardware
+        self.open_valves = []               # there: valves that do not close
 
         # setup servos (PCA9685)
         self.valveChannels = cfg["pca9685"]["valvechannels"]
@@ -164,24 +165,29 @@ class HectorSimulator(api.HectorAPI):
     def valve_close(self, index):
         return self.valve_open(index, 0)
 
+    def close_valves(self):
+        pass
+
+    def pour_start(self, index, pump=True):
+        if self._aborted.is_set():
+            return False
+        if pump:
+            self.pump_start()
+        self.valve_open(index)
+        return True
+
+    def pour_stop(self):
+        self.pump_stop()
+
+    def pause(self, seconds):
+        self._aborted.wait(seconds / self.speed)
+
     def abort(self):
         self._aborted.set()
-        self.pump_stop()
+        self.pour_stop()
 
     def clear_abort(self):
         self._aborted.clear()
-
-    def flush(self, index, steps, pump=True):
-        """See HectorAPI."""
-        for opened, seconds in steps:
-            if self._aborted.is_set():
-                return False
-            self.valve_open(index, int(opened))
-            if self._aborted.wait(seconds / self.speed):
-                self.valve_close(index)
-                return False
-        self.valve_close(index)
-        return True
 
     def valve_dose(self, index, amount, timeout=30, cback=None):
         """See HectorAPI. 10 ml per second."""

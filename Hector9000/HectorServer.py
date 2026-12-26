@@ -12,6 +12,7 @@
 
 
 import json
+import signal
 import sys
 import threading
 import time
@@ -40,6 +41,10 @@ co = HC.config
 hector = Hector(co)
 valve_pattern = re.compile(r"[0-9]+,[0-9]+,[0-9]+(,[0-9]+)?")
 live = mqtt.Client(client_id="HectorServerLive")
+abortable = threading.Event()       # the live client is subscribed (paho's is_connected() lags behind)
+# "HectorServer" reads nothing while it works: 12 bottles take 15 minutes to clean. With paho's usual
+# 60 s it would take the broker for dead meanwhile, reconnect and lose the messages that are waiting.
+KEEPALIVE_S = 3600
 
 VERBOSE_LEVEL = 0
 
@@ -93,12 +98,19 @@ def do_arm_isInOutPos():
 
 def do_scale_readout():
     log("query scale readout")
-    return hector.scale_readout()
+    try:
+        return hector.scale_readout()
+    except Exception as e:      # a dead scale is no reason to restart; "nan" is an answer, but no weight
+        error("scale readout: %s" % e)
+        return "nan"
 
 
 def do_scale_tare():
     log("set scale tare")
-    hector.scale_tare()
+    try:
+        hector.scale_tare()
+    except Exception as e:
+        error("scale tare: %s" % e)
 
 
 def do_pump_start():
@@ -128,8 +140,10 @@ def do_all_valve_open():
     hector.pump_stop()
     for vnum in range(12):
         # log("Ventil %d wird geöffnet" % (vnum,))
-        time.sleep(0.5)
-        hector.valve_open(vnum)
+        hector.pause(0.5)
+        if not hector.pour_start(vnum, pump=False):
+            log("opening valves: stopped by an abort")
+            break
     hector.light_off()
 
 
@@ -186,31 +200,42 @@ def do_ping(num, retract):
     hector.ping(num, retract)
 
 
-DRY_STEPS = [(True, 20)]
-CLEAN_STEPS = [(True, 10)] + [(False, 1), (True, 10)] * 5 + [(False, 10)]
+def dry(pump):
+    log("drying pump %d" % pump)
+    try:
+        hector.close_valves()
+        if hector.pour_start(pump, pump=False):
+            hector.pause(20)
+        else:
+            log("skipped after an abort")
+    finally:
+        hector.pour_stop()
+
+
+def clean(pump):
+    print("cleaning pump %d" % pump)
+    try:
+        hector.close_valves()
+        if not hector.pour_start(pump):
+            log("skipped after an abort")
+            return
+        hector.pause(10)
+        for _ in range(5):
+            hector.valve_close(pump)
+            hector.pause(1)
+            if not hector.pour_start(pump):
+                return
+            hector.pause(10)
+        hector.valve_close(pump)
+        hector.pause(10)
+    finally:
+        hector.pour_stop()
+    hector.pause(1)
+
+
 PUMP_S = 30             # maintenance: one valve runs at most this long, if nobody stops it
 PUMP_LATE_S = 3         # an order that had to wait longer (drink, cleaning) must not start by surprise
 last_abort = 0.0        # time.monotonic(), the same clock in every process of this machine
-
-
-def do_flush(payload, steps, pump):
-    """payload: "valve,time of the order". One abort ends the whole order (12 messages): what was
-    ordered before it is skipped, a new order runs again."""
-    valve, _, ordered = payload.partition(",")
-    ordered = float(ordered) if ordered else 0.0
-    if not live.is_connected():
-        error("no cleaning without a working abort")
-        return False
-    if ordered > last_abort:
-        hector.clear_abort()
-    if ordered <= last_abort:       # also an abort that came while the latch was cleared
-        log("skipped valve %s: aborted" % valve)
-        return False
-    log("flush valve %s" % valve)
-    done = hector.flush(int(valve), steps, pump)
-    if not done:
-        log("flush valve %s: aborted" % valve)
-    return done
 
 
 def order_pump(payload):
@@ -220,6 +245,23 @@ def order_pump(payload):
         return
     live.publish(MainTopic + mqttTopics.HardwareTopics.pump_valve,
                  "%d,%.6f" % (int(payload) - 1, time.monotonic()), qos=1)
+
+
+def pump_valve(index, ordered):
+    """False = stopped by an abort (also by one that came between the order and now)."""
+    if not abortable.is_set():
+        error("no pumping without a working abort")
+        return False
+    hector.close_valves()           # the pump feeds every open valve
+    if ordered > last_abort:
+        hector.clear_abort()
+    try:
+        # asked again: an abort may have come while the latch was cleared
+        if ordered > last_abort and hector.pour_start(index):
+            hector.pause(PUMP_S)
+    finally:
+        hector.pour_stop()
+    return ordered > last_abort
 
 
 def do_pump_valve(payload):
@@ -236,11 +278,26 @@ def do_pump_valve(payload):
     tell("on", s=PUMP_S)
     result = "error"
     try:
-        result = "ok" if do_flush(payload, [(True, PUMP_S)], pump=True) else "aborted"
+        result = "ok" if pump_valve(int(valve), float(ordered)) else "aborted"
     except Exception:
         error(traceback.format_exc())
-    finally:
-        tell("off", result=result)
+    tell("off", result=result)
+    restart_if_a_valve_is_stuck()
+
+
+def do_maintenance(job, payload):
+    try:
+        job(int(payload))
+    except Exception:       # pump off, valve closed: go on with the next bottle
+        error(traceback.format_exc())
+
+
+def restart_if_a_valve_is_stuck():
+    """The bottle is under pressure and nobody else would try again. A new process (systemd) sets up
+    the servo board from scratch, closes all valves and only then takes orders."""
+    if hector.open_valves:
+        time.sleep(0.5)     # the live client still has to send the answer
+        sys.exit("Server ERROR: valve does not close, restarting: %s" % hector.open_valves)
 
 
 def on_message(client, userdata, msg):
@@ -299,20 +356,26 @@ def on_message(client, userdata, msg):
     elif topic == mqttTopics.HardwareTopics.drink_start:
         # The controller sends the first valve_dose only after this answer. An abort that is older than
         # the clear has reached the controller by then (same broker), a newer one stays latched here.
-        if not live.is_connected():
+        hector.close_valves()   # e.g. after "open all valves"
+        if abortable.is_set():
+            hector.clear_abort()
+        if not abortable.is_set():      # asked last: it may have been lost just before the clear
+            hector.abort()
             error("no drink without a working abort")
             return
-        hector.clear_abort()
         client.publish(MainTopic + topic + "/return", msg.payload, qos=1)
     elif topic == mqttTopics.HardwareTopics.valve_dose:
         res = do_valve_dose(msg.payload.decode("utf-8", "replace"))
         # through the client of the progress messages, so that it cannot overtake them
         publish_live("/return", res, qos=1)
         log("Return Send - Dosing Complete: " + res["result"])
+        restart_if_a_valve_is_stuck()
     elif topic == mqttTopics.HardwareTopics.cleanMe:
-        do_flush(msg.payload.decode("utf-8"), CLEAN_STEPS, pump=True)
+        do_maintenance(clean, msg.payload)
+        restart_if_a_valve_is_stuck()
     elif topic == mqttTopics.HardwareTopics.dryMe:
-        do_flush(msg.payload.decode("utf-8"), DRY_STEPS, pump=False)
+        do_maintenance(dry, msg.payload)
+        restart_if_a_valve_is_stuck()
     elif topic == mqttTopics.HardwareTopics.pump_valve:
         do_pump_valve(msg.payload.decode("utf-8"))
     else:
@@ -335,7 +398,7 @@ def on_live_connect(client, userdata, flags, rc):
 def do_abort():
     """Runs in the thread of the live client, also in the middle of a pour."""
     global last_abort
-    last_abort = time.monotonic()       # before the latch, see do_flush
+    last_abort = time.monotonic()       # before the latch, see pump_valve
     try:
         hector.abort()
         log("ABORT: pump off, valve closed")
@@ -354,34 +417,43 @@ def on_live_message(client, userdata, msg):
 
 def on_live_disconnect(client, userdata, rc):
     if rc != 0:             # nobody could abort now, so nothing may run on
+        abortable.clear()
         error("connection for the abort lost")
         do_abort()
 
 
 def start_live():
     """Without a working abort nothing may be poured, so main() waits for the subscription."""
-    ready = threading.Event()
     live.on_connect = on_live_connect
     live.on_disconnect = on_live_disconnect
-    live.on_subscribe = lambda client, userdata, mid, granted_qos: ready.set()
+    live.on_subscribe = lambda client, userdata, mid, granted_qos: abortable.set()
     live.on_message = on_live_message
     live.connect(MQTTIP, MQTTPORT, 60)
     live.loop_start()
-    if not ready.wait(10):
+    if not abortable.wait(10):
         sys.exit("Server ERROR: no subscription for the abort")
 
 
+def on_sigterm(signum, frame):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)   # a second one must not disturb the way out
+    sys.exit()
+
+
 def main():
-    do_reset()
-    log("starting")
-    start_live()
-    client = mqtt.Client(client_id="HectorServer")
-    client.on_message = on_message
-    client.on_connect = on_connect
-    client.on_subscribe = on_subscribe
-    client.connect(MQTTIP, MQTTPORT, 60)
-    log("started")
-    client.loop_forever()       # single threaded like loop(), but reconnects when the broker restarts
+    signal.signal(signal.SIGTERM, on_sigterm)       # systemctl stop / restart, shutdown
+    try:
+        do_reset()
+        log("starting")
+        start_live()
+        client = mqtt.Client(client_id="HectorServer")
+        client.on_message = on_message
+        client.on_connect = on_connect
+        client.on_subscribe = on_subscribe
+        client.connect(MQTTIP, MQTTPORT, KEEPALIVE_S)
+        log("started")
+        client.loop_forever()       # single threaded like loop(), but reconnects when the broker restarts
+    finally:
+        hector.abort()              # the pins outlive the process: whatever ends it, nothing may run on
 
 
 if __name__ == "__main__":

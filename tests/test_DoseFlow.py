@@ -23,6 +23,16 @@ HectorRemote.HectorRemote.SILENCE_S = 2.0
 drinks.available_drinks.append(
     {"name": "Long", "recipe": [("ingr", code, 3) for code in (2 * [c for c in drinks.available_ingredients if c])[:11]]})
 HectorController.main()"""]
+# cleaning takes 76 s per bottle: everything 60 times faster, also the keepalive of the blocking client
+FAST_SERVER = [sys.executable, "-c", """
+import time
+import paho.mqtt.client as mqtt
+sleep, connect = time.sleep, mqtt.Client.connect
+time.sleep = lambda s: sleep(s / 60)
+mqtt.Client.connect = lambda self, host, port, keepalive: connect(
+    self, host, port, keepalive // 60 if self._client_id == b"HectorServer" else keepalive)
+from Hector9000 import HectorServer
+HectorServer.main()"""]
 LONG = len(drinks.available_drinks) + 1
 NUMBER, DRINK = next((i, d) for i, d in enumerate(drinks.available_drinks, 1)
                      if [s[0] for s in d["recipe"]] == ["ingr"] * 3 and d["recipe"][0][2] >= 40)
@@ -89,6 +99,7 @@ def hector(tmp_path_factory):
     procs = [subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=log, stderr=subprocess.STDOUT)
              for cmd, log in zip((SERVER, CONTROLLER), logs.values())]
     ui.server, ui.controller = procs
+    ui.cwd, ui.env = str(cwd), env
     ui.log = lambda name: open(str(cwd / name)).read()
     try:
         end = time.monotonic() + 25                 # the server closes all valves first
@@ -205,7 +216,7 @@ def test_the_logs_do_not_grow_with_the_progress(hector):
         assert "progress" not in hector.log(name) and "Traceback" not in hector.log(name), name
 
 
-def test_a_server_that_dies_does_not_hang_the_controller(hector):       # the last test: no server afterwards
+def test_a_server_that_dies_does_not_hang_the_controller(hector):       # no server afterwards
     hector.order()
     hector.wait(lambda: hector.all("Hardware/valve_dose/progress"), 10, "progress")
     hector.server.send_signal(signal.SIGKILL)
@@ -217,3 +228,32 @@ def test_a_server_that_dies_does_not_hang_the_controller(hector):       # the la
     assert len(errors) == 1 and "antwortet nicht" in errors[0]["message"]
     hector.send("get_drinks")
     hector.wait(lambda: hector.all("get_drinks/return"), 3, "the controller")
+
+
+def test_cleaning_loses_no_bottle_and_an_abort_ends_it(hector):         # after the test above: its own server
+    with open(os.path.join(hector.cwd, "fast.log"), "w+") as log:
+        server = subprocess.Popen(FAST_SERVER, cwd=hector.cwd, env=dict(hector.env, HECTOR_SIM_SPEED="60"),
+                                  stdout=log, stderr=subprocess.STDOUT)
+        try:
+            hector.seen.clear()
+            end = time.monotonic() + 15
+            while not hector.all("Hardware/arm_position/return"):
+                assert time.monotonic() < end and server.poll() is None, hector.log("fast.log")[-2000:]
+                hector.send("Hardware/arm_position")
+                time.sleep(0.2)
+            hector.send("cleanMe")
+            end = time.monotonic() + 12
+            while "cleaning pump 4" not in hector.log("fast.log"):      # with keepalive 60 it ended after pump 1
+                assert time.monotonic() < end, hector.log("fast.log")[-2000:]
+                time.sleep(0.05)
+            hector.send("abort")
+            hector.order()                  # its drink_start clears the abort, but only behind the other bottles
+            assert hector.done()["status"] == "ok"
+            lines = hector.log("fast.log").splitlines()
+            assert lines.count("Server: Connected to Server") == 1
+            assert lines.count("Server: skipped after an abort") == 7
+            rest = lines[lines.index("cleaning pump 5"):]
+            assert "start pump" not in rest and "open valve no. 5" not in rest
+        finally:
+            server.terminate()
+            assert server.wait(5) == 0

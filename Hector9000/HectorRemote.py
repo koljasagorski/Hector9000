@@ -43,7 +43,7 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
             print("REMOTE WARNING: ignored %s: %r" % (msg.topic, e))
 
     def _handle(self, topic, payload, now):
-        if topic == self.OrderTopic:
+        if topic in self.OrderTopics:
             self._ordered = now
         elif topic == self.AbortTopic:
             if now - self._last_abort > self.PRESS_GAP_S:
@@ -71,7 +71,7 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
     def on_connect(self, client, userdata, flags, rc):
         # all with QoS 1: the broker keeps the order only among messages of the same QoS
         self.client.subscribe([(topic, 1) for topic in (
-            self.OrderTopic, self.AbortTopic,
+            *self.OrderTopics, self.AbortTopic,
             self.MainTopic + "drink_start/return",
             self.MainTopic + "valve_dose/progress", self.MainTopic + "valve_dose/return",
             self.MainTopic + "scale_readout/return", self.MainTopic + "arm_position/return")])
@@ -82,7 +82,9 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
         self.client.on_message = self.on_message
         self.client.on_connect = self.on_connect
         self.MainTopic = "Hector9000/Hardware/"
-        self.OrderTopic = "Hector9000/" + mqttTopics.APITopics.doseDrink
+        self.OrderTopics = ["Hector9000/" + topic for topic in (    # whatever begins with drink_start()
+            mqttTopics.APITopics.doseDrink, mqttTopics.APITopics.cleanMe,
+            mqttTopics.APITopics.dryMe, mqttTopics.APITopics.openAllValves)]
         self.AbortTopic = "Hector9000/" + mqttTopics.APITopics.abort
         self.mqttip = "localhost"
         self.mqttport = 1883
@@ -112,13 +114,19 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
             return self._answers.get(topic + "/return")
 
     def drink_start(self):
-        """A new drink: clears the abort of the last one. False = the server does not answer."""
+        """A new drink (or cleaning): clears the abort of the last one. False = the server does not
+        answer. An abort ends the wait, see is_aborted()."""
+        # Only one from now on: the order itself may reach on_message a moment later than the caller,
+        # until then _pressed > _ordered can still be the abort of the last drink.
+        start = time.monotonic()
         with self._changed:
             self._drink = str(time.time_ns())
             self.pub_with_subtopic(mqttTopics.HardwareTopics.drink_start, self._drink, qos=1)
-            ok = self._changed.wait_for(lambda: self._started == self._drink, self.ANSWER_S)
-            self._offline = not ok
-            return ok
+            self._changed.wait_for(
+                lambda: self._started == self._drink or (self._pressed > self._ordered and self._last_abort >= start),
+                self.ANSWER_S)
+            self._offline = self._started != self._drink
+            return not self._offline or self._pressed > self._ordered
 
     def is_aborted(self):
         with self._changed:
@@ -202,12 +210,11 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
     def cleanAndExit(self):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.clean_and_exit)
 
-    def clean(self, valve, ordered):
-        """ordered: time.monotonic() of the order; the server skips what is older than an abort."""
-        self.pub_with_subtopic(mqttTopics.HardwareTopics.cleanMe, "%d,%.6f" % (valve, ordered))
+    def clean(self, valve):
+        self.pub_with_subtopic(mqttTopics.HardwareTopics.cleanMe, valve)
 
-    def dry(self, valve, ordered):
-        self.pub_with_subtopic(mqttTopics.HardwareTopics.dryMe, "%d,%.6f" % (valve, ordered))
+    def dry(self, valve):
+        self.pub_with_subtopic(mqttTopics.HardwareTopics.dryMe, valve)
 
     def all_valve_open(self):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.all_valve_open)

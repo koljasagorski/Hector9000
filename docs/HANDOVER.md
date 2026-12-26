@@ -200,6 +200,13 @@ Leer heißt `Code = ''` in `h9k.db`/`Servos`; die Zeile muss bleiben, denn der L
 stehen: Es gilt das erste Rezept, dessen Zutaten alle angeschlossen sind. So kommen die Originale (Ginger Beer, Limette, Ananas) von selbst zurück, sobald
 sie wieder in `Servos` stehen und `hector-controller` neu gestartet ist.
 
+### Wartung: ein Auslass von Hand (`pumpValve`)
+
+Einstellungen → „Flaschen & Wartung" → „Pumpen" neben der Position. Die Oberfläche sendet `Hector9000/pumpValve` mit 1..12 (nie retained), `HectorServer`
+nimmt das selbst an (nicht der Controller), schließt alle anderen Ventile, öffnet dieses und pumpt bis `Hector9000/abort`, höchstens `PUMP_S` = 30 s.
+`pumpValve/return` meldet `on` und `off` (`ok`, `aborted`, `busy`, `error`). Ein Auftrag, der länger als 3 s warten musste, wird verworfen.
+Die Waage wird nicht gebraucht, der Arm bleibt, wo er ist. Verlassen der Ansicht stoppt ebenfalls.
+
 ## 5. Regeln und Entscheidungen
 
 * **GitHub in beide Richtungen aktuell halten:** zu Beginn `git fetch --prune`, Upstream vergleichen, fremde oder
