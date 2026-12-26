@@ -111,7 +111,8 @@ MAX_ERRORS = 5000
 MAX_EVENTS = 5000
 MAX_POURS = 100000
 MAX_UI_EVENTS = 20000
-MAX_KINDS = 1000             # different counters; a real machine has about 150
+FREE_KINDS = ("ui", "ml")    # counters named after free text: at most MAX_KINDS each, the others are always counted
+MAX_KINDS = 1000
 MAX_PENDING = 200            # display events that wait in memory for the next commit
 SAMPLE_S = 60                # one row in samples stands for this much running time
 EXPORT_ORDER = dict({t: "ts" for t in ("doses", "ingredient_use", "pours", "errors", "events", "ui_events",
@@ -225,10 +226,11 @@ class StatsStore:
 
     def count(self, ts, kind, n=1, total=0, peak=None):
         """Add to the permanent counter of that day."""
-        if kind not in self._kinds:
-            if len(self._kinds) >= MAX_KINDS:          # somebody floods the broker with made-up names
-                kind = kind.split(":")[0] + ":other"
-            self._kinds.add(kind)
+        prefix = kind.split(":")[0]
+        if kind not in self._kinds and prefix in FREE_KINDS:       # names from outside, maybe a flood of them
+            if sum(k.startswith(prefix + ":") for k in self._kinds) >= MAX_KINDS:
+                kind = prefix + ":other"
+        self._kinds.add(kind)
         with self.tx() as con:
             con.execute("INSERT INTO counters(day, kind, n, total, peak) VALUES(?,?,?,?,?) ON CONFLICT(day, kind) DO "
                         "UPDATE SET n=n+excluded.n, total=total+excluded.total, " + _PEAK,
@@ -513,7 +515,8 @@ class StatsStore:
         return [dict(r, drink=drink_name(r["drink"])) for r in rows]
 
     def recent_ui(self, limit=50):
-        return self._all("SELECT * FROM ui_events ORDER BY id DESC LIMIT ?", (int(limit),))
+        rows = self._all("SELECT * FROM ui_events ORDER BY id DESC LIMIT ?", (int(limit),))
+        return [dict(r, detail=drink_name(r["detail"])) for r in rows]
 
     def samples_since(self, since):
         return self._all("SELECT s.*, v.wifi_dbm, v.net_rx, v.net_tx, v.sd_bytes, v.cpu_mhz, v.core_v, v.mem_free_mb "
@@ -633,8 +636,11 @@ class StatsStore:
 
         ing = {}
         pure_ml = 0.0
-        for u in self._all("SELECT code, name, alcohol, SUM(ml) AS ml, COUNT(*) AS uses, MAX(ts) AS last_ts "
-                           "FROM ingredient_use GROUP BY code, name, alcohol ORDER BY MIN(id)"):
+        # ml: everything that left the bottles. served_ml: without the aborted and failed drinks
+        for u in self._all("SELECT u.code, u.name, u.alcohol, SUM(u.ml) AS ml, COUNT(*) AS uses, MAX(u.ts) AS last_ts, "
+                           "SUM(CASE WHEN COALESCE(d.status, 'ok') IN ('ok', 'partial') THEN u.ml ELSE 0 END) AS served_ml "
+                           "FROM ingredient_use u LEFT JOIN doses d ON d.id = u.dose_id "
+                           "GROUP BY u.code, u.name, u.alcohol ORDER BY MIN(u.id)"):
             e = ing.setdefault(u["code"], {
                 "code": u["code"], "name": u["name"] or u["code"], "ml": 0, "uses": 0,
                 "alcohol": bool(u["alcohol"]), "last_ts": 0})
@@ -642,7 +648,7 @@ class StatsStore:
             e["uses"] += u["uses"]
             e["last_ts"] = max(e["last_ts"], u["last_ts"])
             if u["alcohol"]:
-                pure_ml += u["ml"] * abv_for(u["code"], u["name"] or "") / 100.0
+                pure_ml += u["served_ml"] * abv_for(u["code"], u["name"] or "") / 100.0
         by_ingredient = sorted(ing.values(), key=lambda e: -e["ml"])
         total_ing_ml = sum(e["ml"] for e in by_ingredient) or 1
         for e in by_ingredient:

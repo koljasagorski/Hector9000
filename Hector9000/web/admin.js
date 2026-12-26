@@ -12,7 +12,8 @@
         power_on: "Eingeschaltet", update: "Update" };
     var TAPS = { start: "Oberfläche gestartet", wake: "jemand kommt", open: "angesehen", back: "zurück", order: "bestellt", abort: "abgebrochen",
         page: "geblättert", lang: "Sprache", theme: "Farbschema", led: "LED-Modus", calm: "ohne Blinken", settings: "Einstellungen",
-        denied: "falsches Kennwort", bell: "Glocke" };
+        denied: "falsches Kennwort", bell: "Glocke",
+        guest: "mit/ohne Alkohol", saver: "Bildschirmschoner" };
     var RESULTS = { ok: "ok", timeout: "Zeitlimit", aborted: "abgebrochen", arm: "Arm nicht da", offline: "Hardware weg", error: "Fehler" };
     var STATUS = { ok: "ok", partial: "unvollständig", failed: "fehlgeschlagen", aborted: "abgebrochen", running: "läuft" };
 

@@ -53,7 +53,7 @@ EVENTS = {"boot": "Start", "clean": "Reinigung", "dry": "Trocknung", "valves_ope
 TAPS = {"start": "Oberfläche gestartet", "wake": "jemand kommt", "open": "Getränk angesehen", "back": "zurück",
         "order": "bestellt", "abort": "abgebrochen", "page": "geblättert", "lang": "Sprache", "theme": "Farbschema",
         "led": "LED-Modus", "calm": "ohne Blinken", "settings": "Einstellungen", "denied": "falsches Kennwort",
-        "bell": "Glocke"}
+        "bell": "Glocke", "guest": "mit/ohne Alkohol", "saver": "Bildschirmschoner"}
 
 
 def _local(ts):
@@ -69,7 +69,7 @@ def _csv(header, rows):
     writer = csv.writer(out, delimiter=";", lineterminator="\r\n")
     writer.writerow(header)
     for row in rows:
-        writer.writerow(["" if v is None else "'" + v if isinstance(v, str) and v[:1] in tuple("=+-@") else v for v in row])
+        writer.writerow(["" if v is None else "'" + v if isinstance(v, str) and v[:1] in tuple("=+-@\t\r\n") else v for v in row])
     return out.getvalue().encode("utf-8-sig", "replace")
 
 

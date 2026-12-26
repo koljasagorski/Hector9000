@@ -791,3 +791,46 @@ def test_nothing_is_said_about_the_display_if_it_never_reported(rec, store):
     done(rec, 1020)
     d, = store.public_stats(2000, tz=UTC)["drinks"]
     assert (d["opened"], d["ordered"], d["conversion_pct"], d["made"]) == (None, None, None, 1)
+
+
+def test_an_aborted_drink_is_consumption_but_not_served_alcohol(rec, store):
+    base = ts(2026, 12, 26, 20)
+    start(rec, base)
+    done(rec, base + 25)
+    before = store.public_stats(base + 30, tz=UTC)
+    for i in (1, 2):
+        now = base + 100 * i
+        rec.handle("Hector9000/event/step", json.dumps(dict(
+            phase="pour", drink_id=4, drink="Screwdriver", step=1, steps=2, code="vodka", name="Vodka", ml=30)), now)
+        rec.handle("Hector9000/event/step", json.dumps(dict(
+            phase="poured", drink_id=4, drink="Screwdriver", step=1, steps=2, code="vodka", name="Vodka", ml=30,
+            alcohol=True, poured_ml=20, duration_s=3, result="aborted")), now + 3)
+        done(rec, now + 5, status="aborted")
+    after = store.public_stats(base + 300, tz=UTC)
+    assert after["alcohol"] == before["alcohol"] and after["alcohol"]["drinks"] == 1
+    assert sum(i["ml"] for i in after["by_ingredient"]) == sum(i["ml"] for i in before["by_ingredient"]) + 40
+
+
+def test_made_up_names_cannot_hide_the_machines_own_counters(store, monkeypatch):
+    from Hector9000.utils import StatsStore as module
+    monkeypatch.setattr(module, "MAX_KINDS", 20)
+    for i in range(60):
+        store.add_ui(1000 + i, "open", "Drink %d" % i)
+    store.flush()
+    store.add_event(2000, "clean")
+    store.add_sample(2000, cpu_temp=50.0)
+    kinds = {r["kind"] for r in store._all("SELECT kind FROM counters")}
+    assert {"event:clean", "temp", "up", "ui:other"} <= kinds
+    assert sum(k.startswith("ui:") for k in kinds) <= 21
+
+
+def test_steps_cannot_start_more_drinks_than_the_dose_limit(rec, store):
+    for i in range(200):
+        rec.handle("Hector9000/event/step", json.dumps(dict(phase="arm_out", drink_id=1 + i % 2, drink="x")), 1000 + i / 10)
+    assert store._one("SELECT COUNT(*) AS n FROM doses")["n"] <= 40
+
+
+def test_old_names_are_shown_with_the_new_name(store):
+    store.add_ui(1000, "open", "Moscow Mule")
+    store.flush()
+    assert store.recent_ui()[0]["detail"] == "Kiew Mule"

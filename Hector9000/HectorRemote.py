@@ -202,11 +202,12 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
     def cleanAndExit(self):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.clean_and_exit)
 
-    def clean(self, valve):
-        self.pub_with_subtopic(mqttTopics.HardwareTopics.cleanMe, valve)
+    def clean(self, valve, ordered):
+        """ordered: time.monotonic() of the order; the server skips what is older than an abort."""
+        self.pub_with_subtopic(mqttTopics.HardwareTopics.cleanMe, "%d,%.6f" % (valve, ordered))
 
-    def dry(self, valve):
-        self.pub_with_subtopic(mqttTopics.HardwareTopics.dryMe, valve)
+    def dry(self, valve, ordered):
+        self.pub_with_subtopic(mqttTopics.HardwareTopics.dryMe, "%d,%.6f" % (valve, ordered))
 
     def all_valve_open(self):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.all_valve_open)

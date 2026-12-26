@@ -177,6 +177,9 @@ nur im Container (`debian:bookworm`, arm64), als System des Images im Container 
 * **Danach fließt nichts mehr**, bis ein neues Getränk beginnt (`Hardware/drink_start`). Der Controller schickt das erste `valve_dose` erst nach der Antwort
   `drink_start/return`. Zu welchem Getränk ein Abbruch gehört, steht als Kommentar in `HectorRemote`. Ein Abbruch gilt auch für schon bestellte, noch
   wartende Getränke. Ohne Verbindung für den Abbruch wird nicht ausgeschenkt.
+* **Reinigen und Trocknen** laufen über `HectorHardware.flush()` und halten beim Abbruch genauso sofort an. Ein Auftrag sind zwölf Nachrichten mit
+  demselben Zeitstempel (`time.monotonic()`, "Ventil,Zeit"): Der Server überspringt alles, was vor dem letzten Abbruch bestellt wurde. Knopf dafür: „Stopp“
+  in den Einstellungen. Er schickt zusätzlich `closeAllValves`, denn „Alle Ventile öffnen“ schaltet keine Pumpe ein und wird vom Abbruch nicht beendet.
 * **Jede Dosierung endet mit Pumpe aus und Ventil zu**, auch bei einem Fehler. Ergebnis (`HectorAPI.dose_result`): `ok`, `timeout`, `aborted`, `arm`, `error`
   (Waage, Ventil), `offline` (Dienst antwortet nicht). Bei `error` und `offline` endet das Getränk mit `failed`, sonst kommt die nächste Zutat.
   Kam gar nichts ins Glas, ist es ebenfalls `failed` (früher `partial`), ohne Party und Glocke.

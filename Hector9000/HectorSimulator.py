@@ -171,6 +171,18 @@ class HectorSimulator(api.HectorAPI):
     def clear_abort(self):
         self._aborted.clear()
 
+    def flush(self, index, steps, pump=True):
+        """See HectorAPI."""
+        for opened, seconds in steps:
+            if self._aborted.is_set():
+                return False
+            self.valve_open(index, int(opened))
+            if self._aborted.wait(seconds / self.speed):
+                self.valve_close(index)
+                return False
+        self.valve_close(index)
+        return True
+
     def valve_dose(self, index, amount, timeout=30, cback=None):
         """See HectorAPI. 10 ml per second."""
         print("dose channel %d, amount %d" % (index, amount))

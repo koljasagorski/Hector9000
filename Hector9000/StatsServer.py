@@ -473,7 +473,7 @@ class StatsApp:
             w.writeheader()
             for r in rows:
                 # keep spreadsheet programs from running text as formulas
-                w.writerow({k: ("'" + v if isinstance(v, str) and v[:1] in "=+-@" else v)
+                w.writerow({k: ("'" + v if isinstance(v, str) and v[:1] in tuple("=+-@\t\r\n") else v)
                             for k, v in r.items()})
         return self._text(out.getvalue(), 200, "text/csv; charset=utf-8",
                           {"Content-Disposition": 'attachment; filename="hector-%s.csv"' % table})

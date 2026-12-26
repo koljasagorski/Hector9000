@@ -185,29 +185,27 @@ def do_ping(num, retract):
     hector.ping(num, retract)
 
 
-def dry(pump):
-    log("drying pump %d" % pump)
-    hector.valve_open(pump)
-    time.sleep(20)
-    hector.valve_open(pump, 0)
+DRY_STEPS = [(True, 20)]
+CLEAN_STEPS = [(True, 10)] + [(False, 1), (True, 10)] * 5 + [(False, 10)]
+last_abort = 0.0        # time.monotonic(), the same clock in every process of this machine
 
 
-def clean(pump):
-    print("cleaning pump %d" % pump)
-    hector.pump_start()
-    hector.valve_open(pump)
-    time.sleep(10)
-    times = 0
-    while times < 5:
-        hector.valve_open(pump, 0)
-        time.sleep(1)
-        hector.valve_open(pump)
-        time.sleep(10)
-        times += 1
-    hector.valve_open(pump, 0)
-    time.sleep(10)
-    hector.pump_stop()
-    time.sleep(1)
+def do_flush(payload, steps, pump):
+    """payload: "valve,time of the order". One abort ends the whole order (12 messages): what was
+    ordered before it is skipped, a new order runs again."""
+    valve, _, ordered = payload.partition(",")
+    ordered = float(ordered) if ordered else 0.0
+    if not live.is_connected():
+        error("no cleaning without a working abort")
+        return
+    if ordered > last_abort:
+        hector.clear_abort()
+    if ordered <= last_abort:       # also an abort that came while the latch was cleared
+        log("skipped valve %s: aborted" % valve)
+        return
+    log("flush valve %s" % valve)
+    if not hector.flush(int(valve), steps, pump):
+        log("flush valve %s: aborted" % valve)
 
 
 def on_message(client, userdata, msg):
@@ -277,9 +275,9 @@ def on_message(client, userdata, msg):
         publish_live("/return", res, qos=1)
         log("Return Send - Dosing Complete: " + res["result"])
     elif topic == mqttTopics.HardwareTopics.cleanMe:
-        clean(int(msg.payload.decode("utf-8")))
+        do_flush(msg.payload.decode("utf-8"), CLEAN_STEPS, pump=True)
     elif topic == mqttTopics.HardwareTopics.dryMe:
-        dry(int(msg.payload.decode("utf-8")))
+        do_flush(msg.payload.decode("utf-8"), DRY_STEPS, pump=False)
     else:
         warning("Unknown topic")
 
@@ -299,6 +297,8 @@ def on_live_connect(client, userdata, flags, rc):
 
 def do_abort():
     """Runs in the thread of the live client, also in the middle of a pour."""
+    global last_abort
+    last_abort = time.monotonic()       # before the latch, see do_flush
     try:
         hector.abort()
         log("ABORT: pump off, valve closed")

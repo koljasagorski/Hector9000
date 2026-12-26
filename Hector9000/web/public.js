@@ -30,10 +30,10 @@
         s.consumption.ingredients.forEach(function (c) { left[c.code] = c; });
         if (s.bottles.length) {
             out.push(card("Zapfstellen", H.num(s.pouring.count) + " Zapfungen", [
-                H.table(["Platz", "Zutat", "Fluss", "Trend", "Erster Tropfen", "Genauigkeit", "Zeitlimit", ""], s.bottles.map(function (b) {
-                    return [b.valve === null ? "–" : String(b.valve), b.name, H.withUnit(b.flow_ml_s, "ml/s", 1), H.signed(b.flow_trend_pct, " %"),
-                        H.withUnit(b.first_drop_s, "s", 1), b.accuracy_pct === null ? "–" : H.pct(b.accuracy_pct), H.num(b.timeouts) + "×",
-                        b.hint ? H.pill(H.HINTS[b.hint], b.hint === "slow" ? "warning" : "error") : ""];
+                H.table(["Platz", "Zutat", "Fluss", "Trend", "Erster Tropfen", "Genauigkeit", "Zeitlimit"], s.bottles.map(function (b) {
+                    return [b.valve === null ? "–" : String(b.valve),
+                        b.hint ? h("span", {}, [b.name + " ", H.pill(H.HINTS[b.hint], b.hint === "slow" ? "warning" : "error")]) : b.name, H.withUnit(b.flow_ml_s, "ml/s", 1), H.signed(b.flow_trend_pct, " %"),
+                        H.withUnit(b.first_drop_s, "s", 1), b.accuracy_pct === null ? "–" : H.pct(b.accuracy_pct), H.num(b.timeouts) + "×"];
                 })),
                 h("p", { class: "note", text: "Gemessen mit der Waage. Trend: die letzten 5 Zapfungen gegen die davor. Genauigkeit: gemessene durch geplante Menge. Zeitlimit: so oft kam zu wenig." })
             ]));
@@ -175,7 +175,7 @@
             main.appendChild(card("Wann ist was los?", "Wochentag × Uhrzeit", [H.heatmap(s.heatmap)]));
 
             // -------------------------------------------------- ingredients
-            main.appendChild(card("Zutaten", H.num(t.volume_ml / 1000, 1) + " l insgesamt", [
+            main.appendChild(card("Zutaten", H.num(s.by_ingredient.reduce(function (a, i) { return a + i.ml; }, 0) / 1000, 1) + " l verbraucht", [
                 H.hbars(s.by_ingredient.slice(0, 14).map(function (i) {
                     return { label: i.name, value: i.ml, text: i.ml >= 1000 ? H.num(i.ml / 1000, 1) + " l" : i.ml + " ml",
                         alc: i.alcohol, title: i.name + ": " + i.uses + " Mal verwendet, " + H.num(i.share, 1) + " %" };

@@ -37,7 +37,8 @@ RESULTS = ("ok", "timeout", "aborted", "arm", "offline", "error")
 # action -> what its detail may look like (None: there is none worth keeping, "denied" must never have one)
 _DRINK, _ID = re.compile(r"[^\x00-\x1f]{1,100}"), re.compile(r"[A-Za-z0-9_-]{1,30}")
 UI_ACTIONS = {"start": None, "wake": None, "open": _DRINK, "back": _DRINK, "order": _DRINK, "abort": _DRINK, "page": None,
-              "lang": _ID, "theme": _ID, "led": _ID, "calm": _ID, "settings": None, "denied": None, "bell": None}
+              "lang": _ID, "theme": _ID, "led": _ID, "calm": _ID, "settings": None, "denied": None, "bell": None,
+              "guest": _ID, "saver": None}
 
 ACTION_KINDS = {
     "cleanMe": "clean",
@@ -225,6 +226,8 @@ class StatsRecorder:
         drink_id = int(data.get("drink_id") or (self.session or {}).get("id_drink") or 0)
         if not self.session or self.session["id_drink"] != drink_id:
             if phase not in STARTING_PHASES:
+                return
+            if not self._allowed("dose", now):
                 return
             # the start of this drink was missed: better an incomplete drink than a lost amount
             name = str(data.get("drink") or self.drink_names.get(drink_id) or "Drink #%d" % drink_id)[:100]

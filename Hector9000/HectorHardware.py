@@ -215,12 +215,13 @@ class HectorHardware(api.HectorAPI):
         log("close valve")
         self.valve_open(index, open=0)
 
-    def _pour_start(self, index):
+    def _pour_start(self, index, pump=True):
         """Pump on and valve open, unless an abort came first. One step for abort()."""
         with self._lock:
             if self._aborted.is_set():
                 return False
-            self.pump_start()
+            if pump:
+                self.pump_start()
             self.valve_open(index)
             return True
 
@@ -248,6 +249,24 @@ class HectorHardware(api.HectorAPI):
 
     def clear_abort(self):
         self._aborted.clear()
+
+    def flush(self, index, steps, pump=True):
+        """See HectorAPI. Whatever happens, the pump is off and the valve closed afterwards."""
+        if not 0 <= index < len(self.valveChannels):
+            error("there is no valve %d" % index)
+            return False
+        try:
+            for opened, seconds in steps:
+                if opened:
+                    if not self._pour_start(index, pump):
+                        return False
+                else:
+                    self.valve_close(index)
+                if self._aborted.wait(seconds):
+                    return False
+            return True
+        finally:
+            self._pour_stop(index)
 
     def valve_dose(self, index, amount, timeout=30, cback=None):
         """See HectorAPI. Whatever happens, the pump is off and the valve closed afterwards."""

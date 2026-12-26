@@ -478,6 +478,51 @@ def test_the_server_answers_nonsense_and_exceptions_too(rig, server, monkeypatch
         "ok": False, "result": "error", "ml": None, "s": 0.0, "first_s": None, "seq": 4, "valve": 2, "target": 2}
 
 
+@pytest.mark.parametrize("topic, pumped", [("cleanMe", True), ("dryMe", False)])
+def test_an_abort_ends_the_whole_cleaning_or_drying(rig, server, monkeypatch, topic, pumped):
+    main, order = Client(), lambda: b"%.6f" % time.monotonic()
+
+    def queue(ordered, valves):
+        for valve in valves:
+            server.on_message(main, None, Msg("Hardware/" + topic, b"%d," % valve + ordered))
+
+    first, second = order(), order()        # tapped twice: both orders wait in the queue
+    thread = threading.Thread(target=lambda: (queue(first, range(12)), queue(second, range(12))), daemon=True)
+    thread.start()
+    wait_for(lambda: rig.open)
+    assert rig.pump == pumped
+    start = time.monotonic()
+    server.on_live_message(server.live, None, Msg("abort", b"x"))
+    assert_stopped(rig, start)
+    thread.join(3)
+    assert not thread.is_alive() and rig.dry
+    assert {what for _, what, _ in rig.changes} <= {"pump", 0}          # no other valve was opened
+
+    monkeypatch.setattr(server, "CLEAN_STEPS", [(True, 0.02), (False, 0.01), (True, 0.02), (False, 0.01)])
+    monkeypatch.setattr(server, "DRY_STEPS", [(True, 0.02)])
+    time.sleep(0.01)
+    rig.changes.clear()
+    queue(order(), range(12))               # a new order runs again, valve by valve
+    assert rig.dry and [w for _, w, on in rig.changes if on and w != "pump"] == \
+        [v for v in range(12) for _ in range(2 if pumped else 1)]
+
+
+def test_an_abort_while_a_cleaning_starts_is_not_lost(rig, server, monkeypatch):
+    hector, clear = server.hector, server.hector.clear_abort
+    monkeypatch.setattr(hector, "clear_abort", lambda: (server.do_abort(), clear()))    # just before the clear
+    server.on_message(Client(), None, Msg("Hardware/cleanMe", b"3,%.6f" % time.monotonic()))
+    assert rig.dry and 3 not in {what for _, what, on in rig.changes if on}
+
+
+def test_cleaning_with_a_dead_i2c_bus_stops_the_pump(rig, hw):
+    def broken(channel, opening):
+        raise OSError("i2c")
+    rig.before_write = broken
+    with pytest.raises(OSError):
+        hw.flush(3, [(True, 1)])
+    assert not rig.pump
+
+
 def test_no_abort_channel_no_liquid(rig, server):
     pour = Pour(server.hector)
     wait_for(lambda: rig.open)

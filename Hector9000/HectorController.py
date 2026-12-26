@@ -351,14 +351,13 @@ class HectorController:
                 self._do_dose_drink(msg)
                 pass
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.cleanMe:
-                # ToDo: Develop proper methode in Server
+                ordered = time.monotonic()
                 for i in range(12):
-                    self.hector.clean(i)
-                pass
+                    self.hector.clean(i, ordered)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.dryMe:
+                ordered = time.monotonic()
                 for i in range(12):
-                    self.hector.dry(i)
-                pass
+                    self.hector.dry(i, ordered)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.openAllValves:
                 self.hector.all_valve_open()
                 pass
