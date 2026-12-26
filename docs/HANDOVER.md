@@ -47,6 +47,7 @@ WebUI (Chromium-Kiosk, 800x480 Touch)  --MQTT/WebSocket 9001-->  Mosquitto  <--M
 Der Controller veröffentlicht, der `StatsRecorder` schreibt mit:
 
 * `Hector9000/event/dose`, `event/dose_done`, `event/error`, `event/doom` (`{"seconds":…, "ts":…}`; Doom kommt vom WebUI)
+* `Hector9000/event/step`: was gerade passiert (siehe Abschnitt 4c)
 * `Hector9000/status/<dienst>` (retained, mit Last Will, damit ein toter Dienst als „offline“ sichtbar wird)
 
 Vorhandene Topics (`doseDrink`, `system/reboot`, `system/kioskExit`, `LEDStrip/…`) sind unverändert. Neu: `system/setTime`
@@ -57,7 +58,7 @@ Vorhandene Topics (`doseDrink`, `system/reboot`, `system/kioskExit`, `LEDStrip/�
 `HECTOR_STATE_DIR`, `HECTOR_STATS_PORT` (8080), `HECTOR_STATS_BIND`, `HECTOR_ADMIN_PASSWORD`, `HECTOR_MQTT_HOST`,
 `HECTOR_DB`, `HECTOR_SHARE_URL`, `HECTOR_SHARE_PASSWORD`, `HECTOR_EXPECT_PROCESSES`, `HECTOR_ENV_FILE` (`/etc/hector9000/hector.env`), `HECTOR_WEBUI_DIR`,
 `HECTOR_MATRIX_{HOMESERVER,ROOM,TOKEN,ALLOW_HTTP,MSGTYPE}`, `HECTOR_NOTIFY_LEVEL`, `HECTOR_CONFIG` (JSON-Override
-zu `conf/HectorConfig.py`). Beispiel: `deploy/hector.env.example` (ohne echte Werte).
+zu `conf/HectorConfig.py`), `HECTOR_SIM=1` (Hardware-Dienst ohne Hardware, nur genau `1`; Tempo mit `HECTOR_SIM_SPEED`). Beispiel: `deploy/hector.env.example` (ohne echte Werte).
 
 ## 3. Der Pi heute (Stand der letzten Prüfung)
 
@@ -167,6 +168,25 @@ nur im Container (`debian:bookworm`, arm64), als System des Images im Container 
 * **Übersetzungsleiste im Kiosk:** per Chromium-Richtlinie aus (`deploy/chromium/hector.json` -> `/etc/chromium/policies/managed/`).
 * **IPv6:** Im WLAN des Geräts ist IPv6 tot, `pip` hing pro Verbindung bis zum Timeout. `provision.sh` bevorzugt deshalb IPv4 (`/etc/gai.conf`).
 
+## 4c. Abbruch und Live-Status (2026-12-26)
+
+* **`Hector9000/abort` stoppt die Flüssigkeit sofort.** `HectorServer` hat dafür einen zweiten MQTT-Client mit eigenem Thread (`HectorServerLive`): Er schaltet
+  selbst die Pumpe aus und schließt das offene Ventil (die Flaschen stehen unter Druck), auch wenn der Hauptthread gerade an der Waage hängt.
+  „Pumpe an, Ventil auf“ und der Abbruch laufen unter derselben Sperre (`HectorHardware._lock`, schützt auch den I2C-Bus). Sie darf **nie** während
+  `sleep` oder einer Waagenmessung gehalten werden, sonst wartet der Abbruch.
+* **Danach fließt nichts mehr**, bis ein neues Getränk beginnt (`Hardware/drink_start`). Der Controller schickt das erste `valve_dose` erst nach der Antwort
+  `drink_start/return`. Zu welchem Getränk ein Abbruch gehört, steht als Kommentar in `HectorRemote`. Ein Abbruch gilt auch für schon bestellte, noch
+  wartende Getränke. Ohne Verbindung für den Abbruch wird nicht ausgeschenkt.
+* **Jede Dosierung endet mit Pumpe aus und Ventil zu**, auch bei einem Fehler. Ergebnis (`HectorAPI.dose_result`): `ok`, `timeout`, `aborted`, `arm`, `error`
+  (Waage, Ventil), `offline` (Dienst antwortet nicht). Bei `error` und `offline` endet das Getränk mit `failed`, sonst kommt die nächste Zutat.
+  Kam gar nichts ins Glas, ist es ebenfalls `failed` (früher `partial`), ohne Party und Glocke.
+* **Eine tote Waage** meldet sich nach 1 s (`hx711.ScaleError`). Der Dienst startet trotzdem, jede Dosierung endet dann mit `error`.
+* **Live-Status:** `event/step` (Phasen `arm_out`, `pour`, `poured`, `aborted`, `arm_in`, `end`; Format in `utils/Events.py`) und `Hardware/valve_dose/progress`, etwa
+  zweimal pro Sekunde. `arm_in` und `end` kommen, wenn der Arm wirklich fährt bzw. drin ist. Fortschritt steht absichtlich nicht im Log (SD-Karte).
+* `get_positions` liefert die Belegung, mit der dosiert wird. Eine Änderung in der Datenbank gilt dort (wie beim Dosieren) erst nach einem Neustart des Controllers.
+* Server und Controller verbinden sich nach einem Neustart des Brokers jetzt selbst neu (`loop_forever`), vorher hingen sie bis zum nächsten Neustart.
+* **Auf dem Gerät noch nicht erprobt** (nur mit nachgebauter und simulierter Hardware): Nachlauf aus dem Schlauch nach dem Schließen, Verhalten der echten Waage mit zwei Threads.
+
 ## 5. Regeln und Entscheidungen
 
 * **GitHub in beide Richtungen aktuell halten:** zu Beginn `git fetch --prune`, Upstream vergleichen, fremde oder
@@ -201,7 +221,10 @@ Backend (mit lokalem MQTT-Broker für die älteren Tests; ohne Broker laufen nur
     python -m pytest tests -q                       # alle; die Broker-Tests brauchen Mosquitto auf localhost:1883
     python -m pytest tests/test_Stats.py tests/test_StatsServer.py tests/test_Notifier.py tests/test_NotifySettings.py \
         tests/test_Watchdog.py tests/test_ControllerEvents.py tests/test_HectorConfig.py \
-        tests/test_HectorSystem.py tests/test_DeployLayout.py       # ohne Broker (198 bestanden)
+        tests/test_HectorSystem.py tests/test_DeployLayout.py tests/test_Abort.py       # ohne Broker
+
+`tests/test_Abort.py` prüft den Abbruch mit der echten `HectorHardware` auf nachgebauten Pins (alle Wettläufe, Pumpe aus und Ventil zu in unter 0,2 s).
+`tests/test_DoseFlow.py` lässt Server (simuliert) und Controller als Prozesse laufen und spielt die UI; es braucht den Broker und etwa 30 s.
 
 Die CI (`.github/workflows/ci.yml`) führt beides auf Python 3.9 und 3.11 aus (Mosquitto wird dort installiert) und prüft Shell-Skripte
 (`bash -n`, ShellCheck), die sudoers-Datei (`visudo -cf`) und die JavaScript-Dateien des Dashboards (`node --check`). Das ältere

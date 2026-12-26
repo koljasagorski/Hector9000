@@ -104,13 +104,27 @@ and set the
 Development on non-Hector hardware :
 ---
 
-In the `HectorServer.py` you have to comment line :
-	
-	#from HectorHardware import HectorHardware as Hector
+Start the server with simulated hardware (needs only an MQTT broker on localhost):
 
-and uncomment:
+	HECTOR_SIM=1 python3 Hector9000/HectorServer.py
 
-	from HectorSimulator import HectorSimulator as Hector
+Only the value `1` selects the simulator. `HECTOR_SIM_SPEED=10` makes arm and dosing ten times faster.
+
+
+Abort and live status (fork additions)
+---
+
+`Hector9000/abort` (any payload, never retained) stops the liquid at once: a second MQTT client of `HectorServer.py` with its
+own thread switches the pump off and closes the open valve, even while the server is busy or the scale hangs. Nothing more is
+poured until the next drink starts. `HectorController.py` publishes what is being done right now:
+
+| Topic | Payload |
+|---|---|
+| `Hector9000/event/step` | `phase`: `arm_out`, then `pour` and `poured` per ingredient, (`aborted`), `arm_in`, `end`; with ingredient, position, planned and measured ml, result |
+| `Hector9000/Hardware/valve_dose/progress` | about twice a second while pouring: `{"valve":4,"ml":17,"target":40,"s":2.1}` |
+| `Hector9000/get_positions` | answer on `/return`: which bottle is on which position (1 to 12) |
+
+The details are in `Hector9000/utils/Events.py`, `HectorServer.py` and `HectorRemote.py`.
 
 
 
@@ -127,7 +141,7 @@ renders animations for the WS2812 strip; the logic lives hardware-free in
 - **Auto idle:** after `idle_minutes` without a touch on the WebUI the strip dims; a touch wakes it.
 - **Events** (override the ambient mode): drink selected (pulse), dosing (column fills
   bottom-up in the drink colour with the real progress, base pulses), drink finished
-  (sparkle), clean/dry (water wave), open/close all valves (chase), reboot (fade out).
+  (sparkle), abort (solid red for 4 s, no party), clean/dry (water wave), open/close all valves (chase), reboot (fade out).
 
 Configuration in `HectorConfig.py` under `"ws2812"`: `count`, `base` (LEDs under the
 glass), `column_reversed`, `brightness`, `idle_minutes`, `output`.
@@ -136,7 +150,7 @@ Without hardware: `python3 Hector9000/LEDStripServer.py --console` shows the str
 MQTT topics (`Hector9000/LEDStrip/…`): `theme` (retained, theme id or
 `{"id":…,"colors":["#hex",…]}`), `ambient` (retained), `activity`, `select`, `deselect`,
 plus the existing `dosedrink`, `drinkfinish`, `standart`, `standby`. The server also listens
-to `Hector9000/doseDrink/progress`, `cleanMe`, `dryMe`, `openAllValves`, `closeAllValves`,
+to `Hector9000/doseDrink/progress`, `event/step`, `abort`, `cleanMe`, `dryMe`, `openAllValves`, `closeAllValves`,
 `system/reboot`. A WLED (ESP32) output is planned as an alternative to the GPIO strip.
 
 
