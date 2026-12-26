@@ -8,10 +8,15 @@
     var TABS = [["overview", "Übersicht"], ["errors", "Fehler"], ["bottles", "Flaschen"],
         ["actions", "Aktionen"], ["chat", "Chat"], ["system", "System"], ["history", "Verlauf"]];
     var KINDS = { boot: "Start", clean: "Reinigung", dry: "Trocknung", valves_open: "Ventile auf", valves_close: "Ventile zu",
-        reboot: "Neustart", kiosk_exit: "Kiosk verlassen", doom: "Doom", service: "Dienst", admin: "Admin" };
+        reboot: "Neustart", kiosk_exit: "Kiosk verlassen", doom: "Doom", service: "Dienst", admin: "Admin",
+        power_on: "Eingeschaltet", update: "Update" };
+    var TAPS = { start: "Oberfläche gestartet", wake: "jemand kommt", open: "angesehen", back: "zurück", order: "bestellt", abort: "abgebrochen",
+        page: "geblättert", lang: "Sprache", theme: "Farbschema", led: "LED-Modus", calm: "ohne Blinken", settings: "Einstellungen",
+        denied: "falsches Kennwort", bell: "Glocke" };
+    var RESULTS = { ok: "ok", timeout: "Zeitlimit", aborted: "abgebrochen", arm: "Arm nicht da", offline: "Hardware weg", error: "Fehler" };
     var STATUS = { ok: "ok", partial: "unvollständig", failed: "fehlgeschlagen", aborted: "abgebrochen", running: "läuft" };
 
-    function pill(text, cls) { return h("span", { class: "pill " + (cls || ""), text: text }); }
+    var pill = H.pill;
     function sev(value, warn, bad) { return value === null || value === undefined ? "alt" : value >= bad ? "sev-bad" : value >= warn ? "sev-warn" : ""; }
     function panelHead(text, sub) { return h("h2", {}, [text, sub ? h("span", { class: "sub", text: sub }) : null]); }
 
@@ -144,13 +149,26 @@
                     h("button", { class: "btn small", type: "button", text: "Größe speichern", onclick: function () { run("set_bottle", { code: b.code, capacity_ml: cap.value }); } })]))
             ]);
         });
-        return h("section", { class: "card" }, [
+        var hints = ov.stats.bottles.filter(function (b) { return b.hint; });
+        return h("div", {}, [h("section", { class: "card" }, [
             panelHead("Flaschen", "geschätzter Füllstand"),
+            hints.length ? h("div", { class: "hint", text: "Auffällig beim Zapfen: " + hints.map(function (b) {
+                return b.name + " (Platz " + b.valve + "): " + H.HINTS[b.hint]; }).join(" · ") }) : null,
             rows.length ? h("div", { class: "scroll" }, h("table", { class: "t" }, [
                 h("tr", {}, ["Zutat", "Füllstand", "Seit Auffüllen", "Insgesamt", "Flaschengröße", ""].map(function (t) { return h("th", { text: t }); }))
             ].concat(rows))) : H.empty("Noch keine Zutaten bekannt"),
-            h("p", { class: "note", text: "Hector hat keinen Füllstandssensor: der Wert ist Flaschengröße minus dosierte Menge seit „Aufgefüllt“. Ab 15 % kommt eine Warnung (Matrix, wenn eingerichtet)." })
-        ]);
+            h("p", { class: "note", text: "Hector hat keinen Füllstandssensor: der Wert ist Flaschengröße minus gemessene Menge seit „Aufgefüllt“. Ab 15 % kommt eine Warnung (Matrix, wenn eingerichtet)." })
+        ]), h("section", { class: "card" }, [panelHead("Ventile", "Zapfungen je Platz"),
+            ov.stats.valves.length ? H.table(["Platz", "Zapfungen", "Zeitlimit"], ov.stats.valves.map(function (v) {
+                return [String(v.valve), H.num(v.pours), v.timeouts ? v.timeouts + "× (" + H.num(v.timeout_pct, 1) + " %)" : "–"];
+            })) : H.empty("Noch keine Zapfungen")
+        ]), h("section", { class: "card" }, [panelHead("Letzte Zapfungen", "gemessen mit der Waage"),
+            ov.pours.length ? H.table(["Zeit", "Drink", "Zutat", "Platz", "Soll", "Ist", "Dauer", "Erster Tropfen", "Ergebnis"], ov.pours.map(function (p) {
+                return [H.dateTime(p.ts), p.drink || "–", p.name, p.valve === null ? "–" : String(p.valve), H.withUnit(p.target_ml, "ml"), H.withUnit(p.ml, "ml"),
+                    H.withUnit(p.duration_s, "s", 1), H.withUnit(p.first_s, "s", 1),
+                    pill(RESULTS[p.result] || p.result, p.result === "ok" ? "" : p.result === "aborted" ? "warning" : "error")];
+            })) : H.empty("Noch keine Zapfungen")
+        ])]);
     }
 
     // -------------------------------------------------------------- actions ---
@@ -180,7 +198,8 @@
                     onclick: function () { run("set_time", { epoch: Math.floor(Date.now() / 1000) }); } })),
                 h("p", { class: "note", text: "Ohne Netz hat der Pi keine Uhr und startet mit der Zeit des letzten Herunterfahrens. Das verfälscht Tages- und Uhrzeitstatistiken." })]),
             h("section", { class: "card" }, [panelHead("Export", "CSV"),
-                h("div", { class: "actions" }, [["doses", "Drinks"], ["ingredient_use", "Zutaten"], ["errors", "Fehler"], ["events", "Ereignisse"], ["samples", "Messwerte"]].map(function (t) {
+                h("div", { class: "actions" }, [["doses", "Drinks"], ["pours", "Zapfungen"], ["ingredient_use", "Zutaten"], ["errors", "Fehler"], ["events", "Ereignisse"],
+                    ["ui_events", "Display"], ["samples", "Messwerte"], ["vitals", "Messwerte 2"], ["counters", "Tageszähler"]].map(function (t) {
                     return h("a", { class: "btn", href: "/api/admin/export?table=" + t[0], text: t[1] + " (CSV)" });
                 }))])
         ]);
@@ -273,7 +292,9 @@
     // --------------------------------------------------------------- system ---
     function system() {
         var hl = ov.health, v = ov.versions;
-        function ver(x) { return x ? x.rev + " (" + x.branch + ")" : "unbekannt"; }
+        function ver(x) { return x ? x.rev + " (" + x.branch + ")" + (x.since ? ", seit " + H.dateTime(x.since) : "") : "unbekannt"; }
+        function series(key, factor) { return ov.samples.map(function (s) { return { x: s.ts, y: s[key] === null ? null : s[key] / (factor || 1) }; }); }
+        var share = ov.share, m = ov.stats.machine;
         var procs = ov.processes ? Object.keys(ov.processes).map(function (k) { return h("span", {}, [pill(k, ov.processes[k] ? "" : "error"), " "]); }) : "nicht geprüft";
         var svc = Object.keys(ov.services).map(function (k) { return h("span", {}, [pill(k + ": " + ov.services[k].state, ov.services[k].state === "online" ? "" : "error"), " "]); });
         return h("div", { class: "grid cols-2" }, [
@@ -281,6 +302,9 @@
                 h("dt", { text: "Adressen" }), h("dd", { text: ov.ips.join(", ") || "–" }),
                 h("dt", { text: "Backend" }), h("dd", { text: ver(v.backend) }),
                 h("dt", { text: "WebUI" }), h("dd", { text: ver(v.webui) }),
+                h("dt", { text: "Updates" }), h("dd", { text: H.num(m.updates) }),
+                h("dt", { text: "Kopie in der Cloud" }), h("dd", { text: !share ? "nicht eingerichtet" : (share.failing ? "klappt gerade nicht, letzte: " : "") +
+                    (share.last ? H.dateTime(share.last) : "noch keine") }),
                 h("dt", { text: "MQTT-Nachrichten" }), h("dd", { text: H.num(ov.messages) }),
                 h("dt", { text: "Browser-Zeit" }), h("dd", { text: new Date().toLocaleString("de-DE") }),
                 h("dt", { text: "Maschinen-Zeit" }), h("dd", { text: new Date(ov.clock.server_time * 1000).toLocaleString("de-DE") })])]),
@@ -292,12 +316,19 @@
                 h("dt", { text: "Last" }), h("dd", { text: H.num(hl.load1, 2) }),
                 h("dt", { text: "Speicher" }), h("dd", { text: hl.mem_pct === null ? "–" : H.pct(hl.mem_pct) }),
                 h("dt", { text: "Karte" }), h("dd", { text: hl.disk_pct === null ? "–" : H.pct(hl.disk_pct) }),
+                h("dt", { text: "Frei" }), h("dd", { text: H.withUnit(hl.mem_free_mb, "MB") }),
+                h("dt", { text: "CPU" }), h("dd", { text: H.withUnit(hl.cpu_mhz, "MHz") + " · " + H.withUnit(hl.core_v, "V", 3) }),
+                h("dt", { text: "WLAN" }), h("dd", { text: H.withUnit(hl.wifi_dbm, "dBm") }),
+                h("dt", { text: "Auf die Karte" }), h("dd", { text: H.withUnit(m.sd_mb_per_day, "MB pro Tag") }),
+                h("dt", { text: "Abstürze" }), h("dd", { text: H.num(m.service_restarts) + " (Dienste, von systemd neu gestartet)" }),
                 h("dt", { text: "Läuft seit" }), h("dd", { text: H.dur(hl.uptime) }),
                 h("dt", { text: "Pi-Status" }), h("dd", { text: hl.throttled === null ? "kein Pi / unbekannt" : (hl.throttle_reasons.join(", ") || "alles in Ordnung") }),
                 h("dt", { text: "MQTT-Broker" }), h("dd", {}, ov.mqtt_exposed === null || ov.mqtt_exposed === undefined ? "noch nicht geprüft"
                     : (ov.mqtt_exposed.length ? [pill("im Netzwerk erreichbar: Port " + ov.mqtt_exposed.join(", "), "error"),
                         h("div", { class: "hint", text: "Alles läuft auf diesem Gerät, der Broker braucht nur 127.0.0.1. Auf dem alten Pi sperrt hector9000-mqtt-guard die Ports (deploy/sd-update), im schlanken OS ist der Broker ohnehin nur lokal." })]
                         : pill("nur lokal", "")))])]),
+            h("section", { class: "card" }, [panelHead("WLAN-Signal", "letzte 6 Stunden"), H.line(series("wifi_dbm"), { unit: " dBm" })]),
+            h("section", { class: "card" }, [panelHead("Auf die SD-Karte", "MB pro Minute"), H.line(series("sd_bytes", 1e6), { unit: " MB", min: 0 })]),
             h("section", { class: "card" }, [panelHead("Hinweise"), h("p", { class: "note", text:
                 "Öffentliche Statistik: /  ·  Admin: /admin (Benutzer „admin“, Passwort steht in der Datei admin_password im Zustandsordner, siehe docs/stats.md). " +
                 "Die Verbindung ist unverschlüsselt (HTTP) – nur im vertrauenswürdigen Netz verwenden." })])
@@ -309,10 +340,13 @@
         var rows = ov.events.map(function (e) {
             return h("tr", {}, [h("td", { text: H.dateTime(e.ts) }), h("td", {}, pill(KINDS[e.kind] || e.kind, "muted")), h("td", { text: e.detail || "" })]);
         });
-        return h("div", { class: "grid cols-2" }, [
+        return h("div", {}, [h("div", { class: "grid cols-2" }, [
             h("section", { class: "card" }, [panelHead("Ereignisse", "die letzten 100"),
                 rows.length ? h("div", { class: "scroll" }, h("table", { class: "t" }, [h("tr", {}, ["Zeit", "Art", "Details"].map(function (t) { return h("th", { text: t }); }))].concat(rows))) : H.empty("Keine Ereignisse")]),
             h("section", { class: "card" }, [panelHead("Drinks", "die letzten 50"), dosesTable(ov.doses)])
+        ]), h("section", { class: "card" }, [panelHead("Display", "die letzten 60"), ov.ui.length ? H.table(["Zeit", "Was", "Details", "Dauer"], ov.ui.map(function (e) {
+                return [H.dateTime(e.ts), pill(TAPS[e.action] || e.action, "muted"), e.detail || "", H.withUnit(e.seconds, "s", 1)];
+            })) : H.empty("Noch keine Meldung der Oberfläche")])
         ]);
     }
 
@@ -336,7 +370,7 @@
         alerts();
         var dosing = ov.live.state === "dosing";
         H.$("live").className = "live" + (dosing ? " busy" : "");
-        H.$("live-text").textContent = dosing ? ov.live.drink + " · " + ov.live.progress + " %" : "Bereit";
+        H.$("live-text").textContent = H.liveText(ov.live);
         H.$("foot").textContent = "Stand " + H.dateTime(ov.clock.server_time) + " · aktualisiert alle " + REFRESH_MS / 1000 + " s";
     }
 

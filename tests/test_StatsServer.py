@@ -626,3 +626,136 @@ def test_a_failed_write_leaves_the_running_notifier_untouched(cfg_app, monkeypat
     monkeypatch.setattr(SS.NotifySettings, "delete", boom)
     res = post(cfg_app, {"action": "reset_notify"})
     assert res[0] == 500 and cfg_app.notifier.backends[0] is before
+
+
+# ------------------------------------------------------------------ vital signs --
+WIRELESS = """Inter-| sta-|   Quality        |   Discarded packets               | Missed | WE
+ face | tus | link level noise |  nwid  crypt   frag  retry   misc | beacon | 22
+ wlan0: 0000   54.  -56.  -256        0      0      0      0      0        0
+"""
+NET_DEV = """Inter-|   Receive                                                |  Transmit
+ face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+    lo: 9999999   100    0    0    0     0          0         0  9999999   100    0    0    0     0       0          0
+  eth0:       0     0    0    0    0     0          0         0        0     0    0    0    0     0       0          0
+ wlan0:  123456   900    0    0    0     0          0         0    65432   800    0    0    0     0       0          0
+"""
+
+
+def test_vital_signs_are_read_from_files(tmp_path):
+    from Hector9000.utils import SystemHealth as SH
+
+    def put(name, text):
+        (tmp_path / name).write_text(text)
+        return str(tmp_path / name)
+
+    assert SH.wifi_dbm(put("w", WIRELESS)) == -56.0 and SH.net_bytes(put("n", NET_DEV)) == (123456, 65432)
+    assert SH.sd_bytes(put("s", "  100 0 800 5 200 0 4096 9 0 5 14 0 0 0 0 0 0\n")) == 4096 * 512
+    assert SH.cpu_mhz(put("c", "1200000\n")) == 1200
+    assert SH.memory(put("m", "MemTotal:  1000000 kB\nMemFree: 1 kB\nMemAvailable: 512000 kB\n")) == (48.8, 500)
+    assert SH.boot_id(put("b", "abc-def\n")) == "abc-def"
+    for reader in (SH.wifi_dbm, SH.sd_bytes, SH.cpu_mhz, SH.boot_id):
+        for path in (put("empty", ""), put("junk", "a\nb\nc\nd"), str(tmp_path / "missing")):
+            if not (reader is SH.boot_id and path.endswith("junk")):
+                assert reader(path) is None, reader
+    for path in (str(tmp_path / "empty"), str(tmp_path / "junk"), str(tmp_path / "missing")):
+        assert SH.net_bytes(path) == SH.memory(path) == (None, None)
+    assert SH.wifi_dbm(put("w2", "\n".join(WIRELESS.splitlines()[:2]))) is None        # no Wi-Fi
+
+
+def test_answers_of_programs(monkeypatch):
+    from Hector9000.utils import SystemHealth as SH
+    monkeypatch.setattr(SH, "_run", lambda args, timeout=3: "volt=1.2563V")
+    assert SH.core_v() == 1.256
+    monkeypatch.setattr(SH, "_run", lambda args, timeout=3: (
+        "NRestarts=2\nId=hector-server.service\nLoadState=loaded\n\nNRestarts=0\nId=hector-led.service\nLoadState=not-found"))
+    assert SH.unit_restarts() == {"hector-server": 2}
+    monkeypatch.setattr(SH, "_run", lambda args, timeout=3: None)
+    assert SH.unit_restarts() is None and SH.core_v() is None
+
+
+def test_power_problems_are_noticed_between_two_looks():
+    from Hector9000.utils.SystemHealth import throttle_problems as problems
+    assert problems(None) == [] and problems(0, 0) == []
+    assert problems(0x50005, None) == ["undervoltage", "throttled"]
+    assert problems(0x10000, 0) == ["undervoltage"]                    # it was over before we looked
+    assert problems(0x10000, 0x10000) == [] and problems(0x10000, None) == []
+
+
+def test_bytes_boots_updates_and_crashes_are_counted(app, monkeypatch):
+    health = {"boot_id": "one", "net_rx": 1000, "net_tx": 10, "sd_bytes": 5000, "wifi_dbm": -60.0}
+    revs, restarts = {"rev": "aaa1111", "branch": "master"}, {"hector-server": 1}
+    app.health = lambda: dict(health)
+    app.backend_dir = "backend"
+    monkeypatch.setattr(SS.SystemHealth, "git_revision", lambda path: dict(revs) if path == "backend" else None)
+    monkeypatch.setattr(SS.SystemHealth, "unit_restarts", lambda: dict(restarts))
+    monkeypatch.setattr(SS.SystemHealth, "mqtt_exposure", lambda: [])
+
+    def later(seconds=SS.MQTT_CHECK_S, **new):
+        app.clock_obj.t += seconds
+        health.update(new)
+        app.sample_health(app.clock())
+        return {k: (c["n"], c["total"]) for k, c in app.store.counters().items()}
+
+    c = later()                                                        # first start after a boot: everything counts
+    assert (c["sd"], c["net_rx"], c["event:power_on"][0], c["restart:hector-server"][0]) == ((1, 5000), (1, 1000), 1, 1)
+    c = later(sd_bytes=7500, net_rx=1000)
+    assert c["sd"] == (2, 7500) and c["net_rx"] == (1, 1000) and c["event:power_on"][0] == 1
+    # this service restarts: what happened meanwhile is unknown, nothing is counted twice
+    app._raw = None
+    c = later(sd_bytes=9000)
+    assert c["sd"] == (2, 7500) and "event:update" not in c
+    # an update and a crash, then the machine is switched off and on
+    revs["rev"], restarts["hector-server"] = "bbb2222", 3
+    c = later()
+    assert c["event:update"][0] == 1 and c["restart:hector-server"][0] == 3
+    assert [e["detail"] for e in app.store.recent_events() if e["kind"] == "update"] == ["backend aaa1111 -> bbb2222"]
+    since = app.overview()["versions"]["backend"]["since"]
+    assert since == int(app.clock())
+    app._raw = None
+    restarts["hector-server"] = 0
+    c = later(boot_id="two", sd_bytes=300, net_rx=5)
+    assert c["sd"] == (3, 7800) and c["event:power_on"][0] == 2 and c["restart:hector-server"][0] == 3
+    assert app.overview()["versions"]["backend"]["since"] == since
+    public = app.route("GET", "/api/stats", {})[2].decode()
+    assert "bbb2222" not in public and json.loads(public)["machine"]["updates"] == 1
+
+
+def test_big_statistics_are_not_computed_again_and_again(app, monkeypatch):
+    calls = []
+    real = app.store.public_stats
+    monkeypatch.setattr(app.store, "public_stats", lambda *a, **k: calls.append(1) or real(*a, **k))
+    app.public_stats()
+    app.clock_obj.t += SS.STATS_CACHE_S + 1
+    app.public_stats()
+    assert len(calls) == 2
+    app._stats_cost = 3.0                                              # a slow machine with a lot of data
+    app.clock_obj.t += 50
+    app.public_stats()
+    assert len(calls) == 2 and app.public_stats(fresh=True) and len(calls) == 3
+    app._stats_cost, app.clock_obj.t = 0.0, app.clock_obj.t + 60
+    with app._stats_lock:                                              # somebody else is at it: the old numbers do
+        assert app.public_stats()["totals"]["served"] == 0
+    assert len(calls) == 3
+
+
+def test_a_stop_of_the_service_saves_the_last_taps(tmp_path):
+    import signal
+    import subprocess
+    import sys
+    env = dict(os.environ, HECTOR_STATE_DIR=str(tmp_path), HECTOR_STATS_PORT="0", HECTOR_STATS_BIND="127.0.0.1",
+               HECTOR_ADMIN_PASSWORD="x" * 14, HECTOR_ENV_FILE="/dev/null", HECTOR_MQTT_HOST="127.0.0.1")
+    code = ("import sys, threading; from Hector9000 import StatsServer as S\n"
+            "def fake(app, host):\n"
+            "    app.recorder._flushed = 9e18; app.recorder.tick = lambda now: None\n"
+            "    t = threading.Timer(1.5, app.store.add_ui, (1000, 'page')); t.daemon = True; t.start()\n"     # after the first sample
+            "S.run_mqtt = fake; S.main([])")
+    p = subprocess.Popen([sys.executable, "-u", "-c", code], env=env, stdout=subprocess.PIPE, text=True,
+                         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    for line in p.stdout:
+        if "listening" in line:
+            break
+    time.sleep(2.5)
+    p.send_signal(signal.SIGTERM)
+    p.communicate(timeout=10)
+    assert p.returncode == 0
+    assert [e["action"] for e in StatsStore(str(tmp_path / "stats.db")).recent_ui()] == ["page"]

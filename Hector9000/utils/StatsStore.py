@@ -519,6 +519,15 @@ class StatsStore:
         return self._all("SELECT s.*, v.wifi_dbm, v.net_rx, v.net_tx, v.sd_bytes, v.cpu_mhz, v.core_v, v.mem_free_mb "
                          "FROM samples s LEFT JOIN vitals v ON v.ts = s.ts WHERE s.ts>=? ORDER BY s.ts", (since,))
 
+    def hourly(self, until):
+        """The health samples, one row per complete hour before `until`."""
+        return self._all(
+            "SELECT CAST(s.ts / 3600 AS INTEGER) * 3600 AS ts, COUNT(*) AS n, AVG(cpu_temp) AS temp, MAX(cpu_temp) AS temp_max, "
+            "AVG(load1) AS load, MAX(load1) AS load_max, AVG(mem_pct) AS mem, MAX(mem_pct) AS mem_max, "
+            "MIN(mem_free_mb) AS mem_free_min, MAX(disk_pct) AS disk, AVG(wifi_dbm) AS wifi, MIN(wifi_dbm) AS wifi_min, "
+            "SUM(net_rx) AS net_rx, SUM(net_tx) AS net_tx, SUM(sd_bytes) AS sd, AVG(cpu_mhz) AS mhz, MIN(core_v) AS volt_min "
+            "FROM samples s LEFT JOIN vitals v ON v.ts = s.ts WHERE s.ts < ? GROUP BY 1 ORDER BY 1", (until // 3600 * 3600,))
+
     def export_rows(self, table):
         if table not in EXPORT_ORDER:
             raise ValueError("unknown table")
