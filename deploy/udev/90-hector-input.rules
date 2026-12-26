@@ -1,0 +1,4 @@
+# The HDMI port registers its CEC remote control as a keyboard with a pointing stick. The kiosk
+# compositor (cage) then believes a mouse is connected and leaves a pointer on the touchscreen for
+# good. A real USB mouse has another name and still works.
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="vc4-hdmi*", ENV{LIBINPUT_IGNORE_DEVICE}="1"

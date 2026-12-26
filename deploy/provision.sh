@@ -347,6 +347,14 @@ install_file "${DEPLOY}/hector-kiosk-session" /usr/local/bin/hector-kiosk-sessio
 install_file "${DEPLOY}/hector-overlay"       /usr/local/sbin/hector-overlay      0755 || true
 install_file "${DEPLOY}/hector-update"        /usr/local/sbin/hector-update       0755 || true
 
+# no permanent mouse pointer on the touchscreen (seen by the kiosk at its next start)
+if install_file "${DEPLOY}/udev/90-hector-input.rules" /etc/udev/rules.d/90-hector-input.rules 0644 \
+    && [ "$IMAGE" = 0 ] && [ "$USE_SYSTEMD" = 1 ]; then
+    run udevadm control --reload
+    run udevadm trigger --action=change --subsystem-match=input
+    run udevadm settle --timeout=10
+fi
+
 # the journal may not grow without limit on a small card
 run mkdir -p /etc/systemd/journald.conf.d
 if [ "$DRY_RUN" = 0 ]; then

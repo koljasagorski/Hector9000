@@ -154,6 +154,8 @@ nur im Container (`debian:bookworm`, arm64), als System des Images im Container 
   Produktion:** erst auf `feature/…` pushen, CI abwarten, dann nach `master`. Tests: `tests/test_HectorUpdate.py` (braucht Linux, `flock`).
 * **Kennwort für das Einstellungsmenü:** `SETTINGS_SHA256` in `/etc/hector9000/display.conf` -> `hector-kiosk-session` -> `kiosk.sh` -> `?lock=`. Nie ins Repo.
 * **LED-Dienst** stürzte in einer Schleife ab: Adafruit-Blinka 10 braucht `gpiod`, installiert es aber nicht selbst. Steht jetzt in `requirements-bookworm.txt`.
+* **Mauszeiger:** Der HDMI-Anschluss meldet sich per CEC als Zeigegerät, `cage` zeigt deshalb dauerhaft einen Zeiger. `deploy/udev/90-hector-input.rules` blendet
+  das Gerät aus; die WebUI zeigt den Zeiger nur, solange eine echte Maus bewegt wird.
 * **IPv6:** Im WLAN des Geräts ist IPv6 tot, `pip` hing pro Verbindung bis zum Timeout. `provision.sh` bevorzugt deshalb IPv4 (`/etc/gai.conf`).
 
 ## 5. Regeln und Entscheidungen

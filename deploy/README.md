@@ -157,7 +157,7 @@ Danach muss alles wieder laufen, was vorher lief (Dienste ohne Neustart-Schleife
 und die Version wird nicht noch einmal versucht. Schlägt schon die Installation fehl (Netz, Platz), gibt es drei Versuche.
 
 ```bash
-hector-update --status                  # installierter Stand, letztes Ereignis, abgelehnte Versionen
+sudo hector-update --status             # installierter Stand, letztes Ereignis, abgelehnte Versionen
 sudo hector-update --check              # nur nachsehen
 sudo hector-update                      # sofort statt beim nächsten Timer
 sudo hector-update --retry              # abgelehnte Version doch noch einmal versuchen
