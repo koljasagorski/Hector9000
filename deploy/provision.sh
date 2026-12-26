@@ -198,6 +198,14 @@ else
     run env DEBIAN_FRONTEND=noninteractive apt-get install -y "${APT_ARGS[@]}" "${PACKAGES[@]}"
 fi
 
+# Raspberry Pi OS comes with the British time zone. Only that default is replaced; a zone that
+# somebody has chosen (Imager, timedatectl) stays.
+if [ "$(readlink -f /etc/localtime)" = /usr/share/zoneinfo/Europe/London ]; then
+    log "Time zone Europe/Berlin (was the default Europe/London)"
+    run ln -sfn /usr/share/zoneinfo/Europe/Berlin /etc/localtime
+    if [ "$DRY_RUN" = 0 ]; then echo Europe/Berlin > /etc/timezone; fi
+fi
+
 # ------------------------------------------------------- 2. interfaces I2C/SPI
 log "I2C / SPI"
 if command -v raspi-config >/dev/null 2>&1; then
