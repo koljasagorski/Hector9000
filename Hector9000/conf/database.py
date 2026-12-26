@@ -166,6 +166,16 @@ class Database:
         self.con.commit()
         return self.get_Setting(setting)
 
+    def load_Setting(self, setting: str, default: str) -> str:
+        """Like get_Setting, for settings that need not exist."""
+        self.cur.execute("SELECT value from Settings where setting = ? ;", (setting,))
+        row = self.cur.fetchone()
+        return row[0] if row else default
+
+    def save_Setting(self, setting: str, value: str):
+        self.cur.execute("INSERT OR REPLACE INTO Settings (setting, value) VALUES (?, ?);", (setting, value))
+        self.con.commit()
+
     def get_Servo(self, servo: int):
         self.cur.execute(
             "SELECT Code FROM Servos WHERE ServoNr = ? ;", (servo,))

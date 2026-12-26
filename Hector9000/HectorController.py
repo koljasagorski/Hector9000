@@ -45,6 +45,7 @@ class HectorController:
     # then belongs to the last drink (see HectorRemote). Nobody orders that fast by hand.
     PAUSE_S = 1.0
     ended = float("-inf")
+    empty = frozenset()     # codes of the bottles from which nothing came, until they are changed
 
     @staticmethod
     def get_returnTopic(topic):
@@ -62,6 +63,7 @@ class HectorController:
         self.hector = remote.HectorRemote()
         self.LED = True
         self.db = db.Database()
+        self.empty = self._load_empty()
         self.system = HectorSystem.HectorSystem(
             commands=HectorConfig.config.get("system"), log=debug)
 
@@ -113,6 +115,7 @@ class HectorController:
         debug("Connected with result code " + str(rc))
         self.client.subscribe(self.TopicPrefix + "#")
         self._publish_event(Events.TOPIC_STATUS + "controller", "online", retain=True)
+        self._publish_bottles()
         if self.LED:
             self.hector.standart(type=3)
 
@@ -147,6 +150,41 @@ class HectorController:
             positions.append({"position": position, "code": code, "name": name, "alcohol": bool(alcohol)})
         self.client.publish(self.get_returnTopic(msg.topic), json.dumps(
             {"positions": positions}, ensure_ascii=False, separators=(",", ":")))
+
+    def _load_empty(self):
+        try:
+            return frozenset(map(str, json.loads(self.db.load_Setting("empty", "[]"))))
+        except Exception as e:
+            warning("empty bottles not loaded: %s" % e)
+            return frozenset()
+
+    def _publish_bottles(self):
+        """Retained: a display that starts later knows at once which drinks cannot be made."""
+        missing = {}
+        for number, drink in enumerate(drinks.available_drinks, 1):
+            codes = [step[1] for step in drink["recipe"] if step[0] == "ingr" and step[1] in self.empty]
+            if codes:
+                missing[number] = [drinks.ingredients[code][0] for code in dict.fromkeys(codes)]
+        self._publish_event(Events.TOPIC_BOTTLES, Events.bottles_event(self.empty, missing), retain=True)
+
+    def _set_empty(self, code, empty):
+        """Hector has no level sensor: a bottle is empty when the scale saw nothing (more) come out of it."""
+        if (code in self.empty) == empty:
+            return
+        self.empty = self.empty | {code} if empty else self.empty - {code}
+        try:
+            self.db.save_Setting("empty", json.dumps(sorted(self.empty)))
+        except Exception as e:      # must not end a drink
+            warning("empty bottles not saved: %s" % e)
+        self._publish_bottles()
+
+    def _do_bottle_refilled(self, msg):
+        code = msg.payload.decode("utf-8", "replace").strip()
+        if getattr(msg, "retain", False) or code not in drinks.available_ingredients or not code:
+            warning("ignored bottle_refilled: " + code[:50])
+            return
+        self._set_empty(code, False)
+        self._publish_event(Events.TOPIC_REFILLED, Events.refilled_event(code))
 
     def _do_get_servo(self, msg):
         self.client.publish(
@@ -288,6 +326,8 @@ class HectorController:
             step("poured", step=n, ing=ing, dosed=dosed)
             if dosed["result"] == "aborted":
                 return "aborted"
+            if dosed["result"] in ("ok", "timeout"):
+                self._set_empty(ing["code"], dosed["result"] == "timeout")
             if not dosed["ok"]:
                 failed.append(ing["code"])
                 self.report_error("dosing", "%s: %s (%d ml) %s" % (
@@ -346,6 +386,8 @@ class HectorController:
                 self._do_get_ingredients(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_positions:
                 self._do_get_positions(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.bottle_refilled:
+                self._do_bottle_refilled(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_servo:
                 self._do_get_servo(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_allservos:

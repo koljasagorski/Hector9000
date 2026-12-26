@@ -9,6 +9,7 @@ import time
 import pytest
 
 from Hector9000 import StatsServer as SS
+from Hector9000.utils import Events
 from Hector9000.utils import Notifier as N
 from Hector9000.utils.StatsDemo import seed_demo
 from Hector9000.utils.StatsRecorder import StatsRecorder
@@ -196,6 +197,7 @@ def test_refill_and_bottle_settings(app):
     assert post(app, {"action": "refill", "code": "gin", "capacity_ml": 1000})[0] == 200
     b = {x["code"]: x for x in app.store.bottle_levels(app.clock())}
     assert b["gin"]["capacity_ml"] == 1000 and b["gin"]["remaining_ml"] == 1000
+    assert app.published[-1] == ("Hector9000/bottle_refilled", "gin", False)
     assert post(app, {"action": "refill", "code": "gin", "capacity_ml": 99999})[0] == 400
     assert post(app, {"action": "refill", "code": "gin", "capacity_ml": "abc"})[0] == 400
     assert post(app, {"action": "set_bottle"})[0] == 400
@@ -763,3 +765,15 @@ def test_a_stop_of_the_service_saves_the_last_taps(tmp_path):
     p.communicate(timeout=10)
     assert p.returncode == 0
     assert [e["action"] for e in StatsStore(str(tmp_path / "stats.db")).recent_ui()] == ["page"]
+
+
+def test_facts_for_the_idle_screen(app):
+    facts = json.loads(Events.facts_event(app.public_stats()))
+    assert set(facts) == {"today", "today_ml", "total", "favorite"} and facts["total"] >= facts["today"] >= 0
+
+
+def test_a_changed_bottle_is_full_again(app):
+    now = app.clock()
+    app.recorder.handle("Hector9000/event/refilled", Events.refilled_event("rum", now), now)
+    rum = {b["code"]: b for b in app.store.bottle_levels(now)}["rum"]
+    assert rum["remaining_ml"] == rum["capacity_ml"]

@@ -72,6 +72,7 @@ WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 MAX_BODY = 4096
+FACTS_S = 120             # numbers for the idle screen of the display
 STATS_CACHE_S = 5
 LOGIN_FAILS = 5              # per minute and address, then 429
 GLOBAL_LOGIN_FAILS = 20      # per minute over all addresses, then 429 for strangers
@@ -380,6 +381,7 @@ class StatsApp:
             name_arg = args.get("name")
             if name == "refill":
                 self.store.refill_bottle(code, now, capacity)
+                self.publish("Hector9000/bottle_refilled", code, False)     # the display offers its drinks again
             else:
                 self.store.set_bottle(code, capacity, name_arg and str(name_arg)[:100])
             self.store.add_event(now, "admin", "%s %s" % (name, code))
@@ -816,7 +818,7 @@ def main(argv=None):
 
 
 def upkeep(app):
-    last_sample = last_prune = 0.0
+    last_sample = last_prune = last_facts = 0.0
     while True:
         now = time.time()
         try:
@@ -824,6 +826,9 @@ def upkeep(app):
             if now - last_sample >= 60 or not last_sample:
                 last_sample = now
                 app.sample_health(now)
+            if now - last_facts >= FACTS_S:
+                last_facts = now
+                app.publish(Events.TOPIC_FACTS, Events.facts_event(app.public_stats(now)), True)
             if now - last_prune >= 3600:
                 last_prune = now
                 app.store.prune(now)
