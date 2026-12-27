@@ -32,3 +32,24 @@ def test_a_substitute_changes_neither_alcohol_nor_size():
     for old, new in zip(drinks.menu(BEFORE), drinks.menu(HERE)):
         assert drinks.alcoholic(old) == drinks.alcoholic(new) and old["color"] == new["color"]
         assert sum(s[2] for s in old["recipe"] if s[0] == "ingr") == sum(s[2] for s in new["recipe"] if s[0] == "ingr")
+
+
+def size(recipe):
+    return sum(s[2] for s in recipe if s[0] == "ingr")
+
+
+def test_every_drink_fills_the_cup_to_300_ml():
+    assert {d["name"]: size(d["recipe"]) for d in drinks.drink_list if size(d["recipe"]) != 300} == {
+        "Extra Schuss Mate": 50}        # goes into a drink that is there already
+
+
+def test_the_glass_stays_as_full_with_every_amount_of_alcohol():
+    try:
+        for ml in range(drinks.ALCOHOL_ML[0], drinks.ALCOHOL_ML[1] + 1):
+            drinks.set_alcohol({d["name"]: {c: ml for c in codes(d)} for d in drinks.menu(HERE)})
+            for before, now in zip(drinks.menu(HERE), drinks.available_drinks):
+                assert size(now["recipe"]) == size(before["recipe"]) and min(s[2] for s in now["recipe"] if s[0] == "ingr") > 0
+                assert all(s[2] == ml for s in now["recipe"] if s[0] == "ingr" and drinks.ingredients[s[1]][1])
+    finally:
+        drinks.set_alcohol({})
+    assert [d["recipe"] for d in drinks.available_drinks] == [d["recipe"] for d in drinks.menu(HERE)]

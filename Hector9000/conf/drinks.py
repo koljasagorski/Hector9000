@@ -6,6 +6,9 @@
 # A name may stand here more than once, best recipe first: the first one whose ingredients are all
 # connected (table Servos in h9k.db) is on the menu. So a substitute goes away by itself when the
 # real ingredient is back.
+#
+# Every recipe is 300 ml together, for a 400 ml cup. Lemon, lime and grenadine have the share of the
+# whole drink that tastes right, juice or soda fills it up.
 import webcolors
 
 from Hector9000.conf import database as DB
@@ -13,44 +16,44 @@ drink_list = [
     {
         "name": "Extra Schuss Mate",
         "color": "#FFC000",
-        "recipe": [("ingr", "mate", 50)]
+        "recipe": [("ingr", "mate", 50)]       # a shot into a drink that is there already: not 300 ml
     }, {
         "name": "Kiew Mule",
         "color": "#80FF20",
         "recipe": [
             ("ingr", "vodka", 60),
-            ("ingr", "lime", 10),
-            ("ingr", "gibe", 180)
+            ("ingr", "lime", 12),
+            ("ingr", "gibe", 228)
         ]
     }, {
         "name": "Kiew Mule",            # without ginger beer and lime
         "color": "#80FF20",
         "recipe": [
             ("ingr", "vodka", 60),
-            ("ingr", "lemon", 10),
-            ("ingr", "gga", 180)
+            ("ingr", "lemon", 12),
+            ("ingr", "gga", 228)
         ]
     }, {
         "name": "Gin & Tonic",
         "color": "#60A0FF",
         "recipe": [
             ("ingr", "gin", 40),
-            ("ingr", "tonic", 120),
+            ("ingr", "tonic", 260),
         ]
     }, {
         "name": "Screwdriver",
         "color": "#FF7000",
         "recipe": [
             ("ingr", "vodka", 40),
-            ("ingr", "oj", 120),
+            ("ingr", "oj", 260),
             ("stir", True),
         ]
     }, {
         "name": "Virgin Sunrise",
         "color": "#FF5010",
         "recipe": [
-            ("ingr", "oj", 140),
-            ("ingr", "gren", 15),
+            ("ingr", "oj", 270),
+            ("ingr", "gren", 30),
             ("umb", True),
         ]
     }, {
@@ -60,9 +63,9 @@ drink_list = [
             ("ping", True),
             ("ingr", "tequila", 50),
             ("ping", True),
-            ("ingr", "oj", 150),
+            ("ingr", "oj", 230),
             ("shake", True),
-            ("ingr", "gren", 15),
+            ("ingr", "gren", 20),
             ("umb", True),
         ]
     },
@@ -71,94 +74,94 @@ drink_list = [
         "color": "#FF9000",
         "recipe": [
             ("ingr", "rum", 20),
-            ("ingr", "mate", 140)
+            ("ingr", "mate", 280)
         ]
     }, {
         "name": "Caipirinha",
         "color": "#20FF20",
         "recipe": [
             ("ingr", "rum", 40),
-            ("ingr", "gga", 120)
+            ("ingr", "gga", 260)
         ]
     }, {
         "name": "Gin and Sin",
         "color": "#FF2050",
         "recipe": [
             ("ingr", "gin", 35),
-            ("ingr", "lime", 20),
-            ("ingr", "gren", 5),
-            ("ingr", "oj", 40)
+            ("ingr", "lime", 60),
+            ("ingr", "gren", 15),
+            ("ingr", "oj", 190)
         ]
     }, {
         "name": "Gin and Sin",          # without lime
         "color": "#FF2050",
         "recipe": [
             ("ingr", "gin", 35),
-            ("ingr", "lemon", 20),
-            ("ingr", "gren", 5),
-            ("ingr", "oj", 40)
+            ("ingr", "lemon", 60),
+            ("ingr", "gren", 15),
+            ("ingr", "oj", 190)
         ]
     }, {
         "name": "Horny Bull",
         "color": "#FFD800",
         "recipe": [
             ("ingr", "tequila", 20),
-            ("ingr", "oj", 120)
+            ("ingr", "oj", 280)
         ]
     }, {
         "name": "Monkey Gland",
         "color": "#FF5A46",
         "recipe": [
             ("ingr", "gin", 30),
-            ("ingr", "oj", 40),
-            ("ingr", "gren", 5)
+            ("ingr", "oj", 250),
+            ("ingr", "gren", 20)
         ]
     }, {
         "name": "Margarita",
         "color": "#B0FF30",
         "recipe": [
             ("ingr", "vodka", 20),
-            ("ingr", "oj", 120)
+            ("ingr", "oj", 280)
         ]
     }, {
         "name": "Shirley Temple",
         "color": "#FF1080",
         "recipe": [
-            ("ingr", "gga", 100),
-            ("ingr", "gren", 5)
+            ("ingr", "gga", 285),
+            ("ingr", "gren", 15)
         ]
     }, {
         "name": "Raspberry Zero",
         "color": "#FF0060",
         "recipe": [
-            ("ingr", "oj", 160),
-            ("ingr", "pine", 60),
-            ("ingr", "gren", 20)
+            ("ingr", "oj", 200),
+            ("ingr", "pine", 75),
+            ("ingr", "gren", 25)
         ]
     }, {
         "name": "Raspberry Zero",       # without pineapple juice
         "color": "#FF0060",
         "recipe": [
-            ("ingr", "oj", 200),
-            ("ingr", "lemon", 20),
-            ("ingr", "gren", 20)
+            ("ingr", "oj", 250),
+            ("ingr", "lemon", 25),
+            ("ingr", "gren", 25)
         ]
     }, {
         "name": "Raspberry Pi",
         "color": "#E0004D",
         "recipe": [
-            ("ingr", "oj", 140),
-            ("ingr", "pine", 60),
-            ("ingr", "gren", 20),
+            ("ingr", "oj", 180),
+            ("ingr", "pine", 75),
+            ("ingr", "gren", 25),
             ("ingr", "vodka", 20)
         ]
     }, {
         "name": "Raspberry Pi",         # without pineapple juice
         "color": "#E0004D",
         "recipe": [
-            ("ingr", "oj", 180),
-            ("ingr", "lemon", 20),
-            ("ingr", "gren", 20),
+            ("ingr", "oj", 230),
+            ("ingr", "lemon", 25),
+            ("ingr", "gren", 25),
             ("ingr", "vodka", 20)
         ]
     }
@@ -233,15 +236,28 @@ def valid_alcohol(name, code, ml):
             and recipe_ml(name, code) is not None and bool(ingredients[code][1]))
 
 
+def _filled(recipe, total):
+    """The recipe with as much of everything without alcohol, in the same proportions, as makes `total` ml."""
+    soft = {i: step[2] for i, step in enumerate(recipe) if step[0] == "ingr" and not ingredients[step[1]][1]}
+    room = total - sum(step[2] for i, step in enumerate(recipe) if step[0] == "ingr" and i not in soft)
+    if not soft or room < len(soft):
+        return recipe
+    ml = {i: max(1, round(old * room / sum(soft.values()))) for i, old in soft.items()}
+    ml[max(soft, key=soft.get)] += room - sum(ml.values())      # what rounding has left over
+    return [(step[0], step[1], ml[i]) if i in ml else step for i, step in enumerate(recipe)]
+
+
 def set_alcohol(amounts):
-    """Puts {drink name: {code: ml}} into the drinks on the menu. What is not valid (any more) is ignored."""
+    """Puts {drink name: {code: ml}} into the drinks on the menu. What is not valid (any more) is ignored.
+    The glass stays as full as in the recipe: more or less of the other ingredients makes up for it."""
     def changed(drink):
         own = amounts.get(drink["name"])
         own = own if isinstance(own, dict) else {}
-        return dict(drink, recipe=[
+        recipe = [
             (step[0], step[1], own[step[1]]) if step[0] == "ingr" and step[1] in own
             and valid_alcohol(drink["name"], step[1], own[step[1]]) else step
-            for step in drink["recipe"]])
+            for step in drink["recipe"]]
+        return dict(drink, recipe=_filled(recipe, sum(s[2] for s in drink["recipe"] if s[0] == "ingr")))
     for index, drink in enumerate(_recipes):        # every drink keeps its number
         available_drinks[index] = changed(drink)
 

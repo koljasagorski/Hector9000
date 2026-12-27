@@ -38,7 +38,7 @@ class Test_Controller:
 
         drink = Controller._get_drink_as_JSON(msg)
         print(drink)
-        assert drink == '{"id": 5, "name": "Virgin Sunrise", "ingredients": [{"name": "Orange Juice", "ammount": 140}, {"name": "Grenadine", "ammount": 15}]}'
+        assert drink == '{"id": 5, "name": "Virgin Sunrise", "ingredients": [{"name": "Orange Juice", "ammount": 270}, {"name": "Grenadine", "ammount": 30}]}'
 
     def __exit__(self, exc_type, exc_value, exc_traceback):
         self.dbhelper.removeDB()

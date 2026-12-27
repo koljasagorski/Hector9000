@@ -395,7 +395,7 @@ class HectorController:
     def _scaled_amount(self, step):
         """ml of one recipe step for the configured cup size (recipes are for 400 ml)."""
         cupsize = int(self.db.get_Setting("cupsize"))
-        return int((int(step[2]) / 400) * cupsize)
+        return round(int(step[2]) * cupsize / 400)
 
     def _plan_dose(self, drink):
         plan = []

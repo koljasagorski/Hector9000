@@ -61,7 +61,7 @@ To add a new Drink you have to modify the `drinks.py` file and add a new item in
         ]	
     }
 
-All strings in `UPPERCASE` are placeholders, all lowercase strings have to be used literally in the definition. The `INGREDIENTx` names are not cleartext but are identifiers referencing into the `ingredients` list below in the same file. The `AMOUNTx` values are numerical values of the corresponding ingredient's amount in grams.
+All strings in `UPPERCASE` are placeholders, all lowercase strings have to be used literally in the definition. The `INGREDIENTx` names are not cleartext but are identifiers referencing into the `ingredients` list below in the same file. The `AMOUNTx` values are numerical values of the corresponding ingredient's amount in grams. All of a drink together should be 300 (for a 400 ml cup; `tests/test_Menu.py` checks this).
 
 At the moment there are only some ingredients but feel free to put in some new. You can add them in src/Hector/conf/database.py .
 Or you can use the WebUI when it is implemented.
@@ -126,7 +126,7 @@ poured until the next drink starts. `HectorController.py` publishes what is bein
 | `Hector9000/Hardware/valve_dose/progress` | about twice a second while pouring: `{"valve":4,"ml":17,"target":40,"s":2.1}` |
 | `Hector9000/get_positions` | answer on `/return`: which bottle is on which position (1 to 12) |
 | `Hector9000/set_glass_check` | `1` or `0`: look for an empty glass before every drink (kept in the database, on by default); `Hector9000/event/glass` tells the state (retained) |
-| `Hector9000/set_alcohol` | `{"name": "Gin & Tonic", "ml": {"gin": 35}}`: how much of its spirits a drink gets (5 to 100 ml for a 400 ml cup), kept in the database; answer with `ok` on `/return` |
+| `Hector9000/set_alcohol` | `{"name": "Gin & Tonic", "ml": {"gin": 35}}`: how much of its spirits a drink gets (5 to 100 ml for a 400 ml cup), kept in the database; the other ingredients make up for the difference, so the glass stays as full; answer with `ok` on `/return` |
 | `Hector9000/get_own_drinks` | answer on `/return`: the drinks made on the display, the connected bottles and the limits |
 | `Hector9000/save_own_drink` | `{"name": "Mate Spezial", "ingredients": [{"code": "rum", "ml": 40}, {"code": "mate", "ml": 150}]}` makes a new drink, with `"id"` it changes one; answer with `ok`, `id` and `reason` (`invalid`, `taken`, `full`, `gone`, `storage`) |
 | `Hector9000/delete_own_drink` | `{"id": 1001}` |
