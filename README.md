@@ -159,7 +159,8 @@ Without hardware: `python3 Hector9000/LEDStripServer.py --console` shows the str
 
 MQTT topics (`Hector9000/LEDStrip/…`): `theme` (retained, theme id or
 `{"id":…,"colors":["#hex",…]}`), `ambient` (retained), `activity`, `select`, `deselect`,
-`alarm` (joke cocktail of the WebUI: red blinking for 4 s, at most 2.5 flashes per second),
+`alarm` (joke cocktail of the WebUI: red blinking for 4 s, at most 2.5 flashes per second; payload `once`, tapping on
+the locked display: one red flash of 0.8 s, also with the strip off or calm; neither ever hides real work),
 plus the existing `dosedrink`, `drinkfinish`, `standart`, `standby`. The server also listens
 to `Hector9000/doseDrink/progress`, `event/step`, `abort`, `pumpValve`, `cleanMe`, `dryMe`, `openAllValves`, `closeAllValves`,
 `system/reboot`. A WLED (ESP32) output is planned as an alternative to the GPIO strip.
