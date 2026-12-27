@@ -207,6 +207,34 @@ def test_alarm_once_never_hides_real_work_and_keeps_the_event():
     assert e.frame(11.1) == [(255, 0, 0)] * 15 and e.event["name"] == "finish"
 
 
+def test_alarm_blinks_red_everywhere_but_below_three_flashes_per_second():
+    e = engine()
+    before = e.frame(9.9)
+    e.handle("Hector9000/LEDStrip/alarm", "1", 10)
+    frames = [e.frame(10 + i / 30.0) for i in range(120)]
+    assert all(c in ((255, 0, 0), (0, 0, 0)) for f in frames for c in f)
+    assert all(0 < len(lit(f, range(15))) < 15 for f in frames)          # never the whole strip at once
+    for pixel in range(15):
+        on = [f[pixel] != (0, 0, 0) for f in frames]
+        flashes = [i for i in range(1, 120) if on[i] and not on[i - 1]]
+        assert len(flashes) >= 6
+        assert max(sum(s <= i < s + 30 for i in flashes) for s in range(91)) <= 3
+        assert min(b - a for a, b in zip(flashes, flashes[1:])) >= 11     # frames, 10 would be 3 per second
+    assert e.frame(14.1) != frames[-1] and e.event is None and len(before) == 15
+    assert e.ambient == "theme"
+
+
+def test_alarm_is_steady_when_calm_and_never_hides_real_work():
+    e = engine()
+    e.handle("Hector9000/LEDStrip/calm", "1", 0)
+    e.handle("Hector9000/LEDStrip/alarm", "1", 1)
+    assert all(e.frame(1 + i / 30.0) == [(255, 0, 0)] * 15 for i in range(110))
+    for topic, name in (("LEDStrip/dosedrink", "dosing"), ("cleanMe", "clean"), ("system/reboot", "shutdown")):
+        e.handle("Hector9000/" + topic, "1", 10)
+        e.handle("Hector9000/LEDStrip/alarm", "1", 11)
+        assert e.event["name"] == name
+
+
 def test_calm_mode_never_blinks():
     lively, calm = engine(idle_after=0, party_after=30), engine(idle_after=0, party_after=30)
     calm.handle("Hector9000/LEDStrip/calm", "1", 0)

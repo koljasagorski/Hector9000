@@ -52,6 +52,7 @@ EVENT_SECONDS = {
     "dosing": 300.0,     # ended by progress "end" / drinkfinish
     "finish": 20.0,      # party: the drink is ready
     "aborted": 4.0,      # solid red
+    "alarm": 4.0,        # the joke cocktail of the WebUI, which shows its picture just as long
     "clean": 900.0,      # no end message from the controller
     "valves": 8.0,
     "shutdown": 1e9,
@@ -145,6 +146,15 @@ def fx_flash(t, n, palette, rate=2.5):
     second and more) can trigger seizures in people with photosensitive epilepsy."""
     slot = int(t * rate)
     return [palette[(slot + i * 6 // max(n, 1)) % len(palette)] for i in range(n)]
+
+
+def fx_alarm(t, n, rate=5.0):
+    """Wild red blinking of all pixels. 5 changes per second are 2.5 flashes per pixel, below the
+    limit of 3 (see fx_flash: seizures, and red is the worst colour). Neighbouring blocks take
+    turns, so the strip never flashes as a whole; the size of the blocks changes every second."""
+    slot = int(t * rate + 1e-6)
+    size = (1, 3, 2, 4)[slot // int(rate) % 4]
+    return [(255, 0, 0) if (slot + i // size) % 2 else (0, 0, 0) for i in range(n)]
 
 
 def fx_scanner(t, n, palette, period=2.4):
@@ -327,6 +337,8 @@ class LEDEngine:
                 if payload.strip() == "once":
                     self._flash_until = now + FLASH_SECONDS
                     self.activity(now)
+                elif not self.event or self.event["name"] in ("select", "finish"):   # never hides real work
+                    self.start_event("alarm", now)
             elif t in ("LEDStrip/deselect", "LEDStrip/standart"):
                 self.clear_event(now)
             elif t == "LEDStrip/standby":
@@ -485,7 +497,9 @@ class LEDEngine:
                     ("comets", rainbow), ("sparkle", rainbow), ("chase", [color, white])]
             fx, palette = show[int(dt / 4.0) % len(show)]
             return PARTY_EFFECTS[fx](dt, n, palette)
-        if ev["name"] == "aborted":
+        if ev["name"] == "alarm" and not self.calm:
+            return fx_alarm(dt, n)
+        if ev["name"] in ("aborted", "alarm"):
             return [(255, 0, 0)] * n
         if ev["name"] == "clean":
             return fx_wave(dt, n, palette_from_keys(["1", "A", "2"]), speed=0.08 if self.calm else 0.4)
