@@ -195,9 +195,18 @@ def publish_live(subtopic, data, qos):
                  json.dumps(data, separators=(",", ":")), qos=qos)
 
 
+PING_PAUSE_S = 1        # rings that piled up while this loop was busy (15 minutes of cleaning) become one
+last_ping = -PING_PAUSE_S
+
+
 def do_ping(num, retract):
+    global last_ping
+    if time.monotonic() - last_ping < PING_PAUSE_S:
+        log("skipped a ping: the bell has just rung")
+        return
     log("ping %d times" % num)
     hector.ping(num, retract)
+    last_ping = time.monotonic()
 
 
 def dry(pump):

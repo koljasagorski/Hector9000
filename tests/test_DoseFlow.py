@@ -175,6 +175,7 @@ def test_an_empty_bottle_waits_for_people(hector):
         hector.order()                              # the next drink clears the bottle
         assert hector.done()["status"] == "ok"
         assert json.loads(hector.all("event/bottles")[-1])["empty"] == []
+        hector.wait(lambda: hector.all("Hardware/ping"), 2, "the bell")      # after "end": not into the next test
     finally:
         if os.path.exists(empty):
             os.remove(empty)
@@ -244,6 +245,18 @@ def test_positions_and_bell(hector):
     assert [(p["position"], p["code"]) for p in positions] == connected and len(connected) == 10
     assert [(p["name"], p["alcohol"]) for p in positions] == [
         tuple(drinks.ingredients[c]) for _, c in connected]
+
+
+def test_rings_that_pile_up_become_one(hector):
+    time.sleep(1.1)             # the bell of the test before
+    before = hector.log("server.log").count("ping 3 times")
+    hector.seen.clear()
+    for _ in range(5):
+        hector.send("ring", "manual")
+    hector.send("Hardware/arm_position")        # answered behind all of them
+    hector.wait(lambda: len(hector.all("Hardware/ping")) == 5 and hector.all("Hardware/arm_position/return"), 8, "answer")
+    hector.wait(lambda: hector.log("server.log").count("skipped a ping") >= 4, 8, "the skipped ones")
+    assert hector.log("server.log").count("ping 3 times") == before + 1
 
 
 def test_the_logs_do_not_grow_with_the_progress(hector):
