@@ -29,16 +29,16 @@ class Test_Controller:
             drink.pop("ingredients")    # checked in test_DrinkColors.py
         jsonfile = json.dumps(listed)
 
-        assert jsonfile == '{"drinks": [{"name": "Extra Schuss Mate", "id": 1, "alcohol": false}, {"name": "Kiew Mule", "id": 2, "alcohol": true}, {"name": "Gin & Tonic", "id": 3, "alcohol": true}, {"name": "Screwdriver", "id": 4, "alcohol": true}, {"name": "Virgin Sunrise", "id": 5, "alcohol": false}, {"name": "Tequila Sunrise", "id": 6, "alcohol": true}, {"name": "Tschunk", "id": 7, "alcohol": true}, {"name": "Caipirinha", "id": 8, "alcohol": true}, {"name": "Gin and Sin", "id": 9, "alcohol": true}, {"name": "Horny Bull", "id": 10, "alcohol": true}, {"name": "Monkey Gland", "id": 11, "alcohol": true}, {"name": "Margarita", "id": 12, "alcohol": true}, {"name": "Shirley Temple", "id": 13, "alcohol": false}, {"name": "Raspberry Zero", "id": 14, "alcohol": false}, {"name": "Raspberry Pi", "id": 15, "alcohol": true}]}'
+        assert jsonfile == '{"drinks": [{"name": "Kiew Mule", "id": 1, "alcohol": true}, {"name": "Gin & Tonic", "id": 2, "alcohol": true}, {"name": "Screwdriver", "id": 3, "alcohol": true}, {"name": "Virgin Sunrise", "id": 4, "alcohol": false}, {"name": "Tequila Sunrise", "id": 5, "alcohol": true}, {"name": "Tschunk", "id": 6, "alcohol": true}, {"name": "Caipirinha", "id": 7, "alcohol": true}, {"name": "Gin and Sin", "id": 8, "alcohol": true}, {"name": "Horny Bull", "id": 9, "alcohol": true}, {"name": "Monkey Gland", "id": 10, "alcohol": true}, {"name": "Margarita", "id": 11, "alcohol": true}, {"name": "Shirley Temple", "id": 12, "alcohol": false}, {"name": "Raspberry Zero", "id": 13, "alcohol": false}, {"name": "Raspberry Pi", "id": 14, "alcohol": true}]}'
 
     def test_Get_DrinkByID(self):
         self.dbhelper.prepareDB()
         msg = message()
-        msg.payload = 5
+        msg.payload = 4
 
         drink = Controller._get_drink_as_JSON(msg)
         print(drink)
-        assert drink == '{"id": 5, "name": "Virgin Sunrise", "ingredients": [{"name": "Orange Juice", "ammount": 225}, {"name": "Grenadine", "ammount": 25}]}'
+        assert drink == '{"id": 4, "name": "Virgin Sunrise", "ingredients": [{"name": "Orange Juice", "ammount": 225}, {"name": "Grenadine", "ammount": 25}]}'
 
     def __exit__(self, exc_type, exc_value, exc_traceback):
         self.dbhelper.removeDB()
