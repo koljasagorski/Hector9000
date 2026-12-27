@@ -26,6 +26,7 @@ class Test_Controller:
         listed = json.loads(Controller.available_drinks_as_JSON())
         for drink in listed["drinks"]:
             drink.pop("color")          # checked in test_DrinkColors.py
+            drink.pop("ingredients")    # checked in test_DrinkColors.py
         jsonfile = json.dumps(listed)
 
         assert jsonfile == '{"drinks": [{"name": "Extra Schuss Mate", "id": 1, "alcohol": false}, {"name": "Kiew Mule", "id": 2, "alcohol": true}, {"name": "Gin & Tonic", "id": 3, "alcohol": true}, {"name": "Screwdriver", "id": 4, "alcohol": true}, {"name": "Virgin Sunrise", "id": 5, "alcohol": false}, {"name": "Tequila Sunrise", "id": 6, "alcohol": true}, {"name": "Tschunk", "id": 7, "alcohol": true}, {"name": "Caipirinha", "id": 8, "alcohol": true}, {"name": "Gin and Sin", "id": 9, "alcohol": true}, {"name": "Horny Bull", "id": 10, "alcohol": true}, {"name": "Monkey Gland", "id": 11, "alcohol": true}, {"name": "Margarita", "id": 12, "alcohol": true}, {"name": "Shirley Temple", "id": 13, "alcohol": false}, {"name": "Raspberry Zero", "id": 14, "alcohol": false}, {"name": "Raspberry Pi", "id": 15, "alcohol": true}]}'

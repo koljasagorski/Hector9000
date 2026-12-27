@@ -38,7 +38,7 @@ RESULTS = ("ok", "timeout", "aborted", "arm", "offline", "error")
 _DRINK, _ID = re.compile(r"[^\x00-\x1f]{1,100}"), re.compile(r"[A-Za-z0-9_-]{1,30}")
 UI_ACTIONS = {"start": None, "wake": None, "open": _DRINK, "back": _DRINK, "order": _DRINK, "abort": _DRINK, "page": None,
               "lang": _ID, "theme": _ID, "led": _ID, "calm": _ID, "settings": None, "denied": None, "bell": None,
-              "guest": _ID, "saver": None}
+              "guest": _ID, "saver": None, "wizard": _ID}
 
 ACTION_KINDS = {
     "cleanMe": "clean",

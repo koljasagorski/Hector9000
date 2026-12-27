@@ -80,7 +80,11 @@ class HectorController:
                 "name": drinkitem["name"],
                 "id": idOfDrink,
                 "alcohol": drinks.alcoholic(drinkitem),
-                "color": drinks.color_of(drinkitem)}
+                "color": drinks.color_of(drinkitem),
+                # what is in it: the UI picks the drinks for its cocktail wizard by this
+                "ingredients": [{"code": code, "name": drinks.ingredients[code][0], "ml": ml,
+                                 "alcohol": bool(drinks.ingredients[code][1])}
+                                for action, code, ml in (s for s in drinkitem["recipe"] if s[0] == "ingr")]}
             datalist.append(data)
             idOfDrink = idOfDrink + 1
         return json.dumps({"drinks": datalist})

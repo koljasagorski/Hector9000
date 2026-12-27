@@ -23,3 +23,12 @@ def test_names_work_and_nonsense_does_not_break_a_drink():
 def test_the_ui_gets_the_colour():
     listed = json.loads(HectorController.available_drinks_as_JSON(None))["drinks"]
     assert [d["color"] for d in listed] == [drinks.color_of(d) for d in drinks.available_drinks]
+
+
+def test_the_ui_gets_what_is_in_a_drink():
+    listed = json.loads(HectorController.available_drinks_as_JSON(None))["drinks"]
+    assert [[(i["code"], i["ml"]) for i in d["ingredients"]] for d in listed] == \
+        [[step[1:] for step in d["recipe"] if step[0] == "ingr"] for d in drinks.available_drinks]
+    for d in listed:
+        assert d["alcohol"] == any(i["alcohol"] for i in d["ingredients"])
+        assert all(i["name"] == drinks.ingredients[i["code"]][0] for i in d["ingredients"])
