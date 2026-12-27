@@ -7,6 +7,7 @@ class APITopics:
     set_servo = "set_servo"
     get_positions = "get_positions"     # which bottle is on which position (1..12)
     dose_resume = "dose_resume"         # answer to the phase "refill" of a drink: "go" or "skip"
+    set_alcohol = "set_alcohol"     # {"name": drink, "ml": {code: ml}}: how much of its spirits a drink gets
     bottle_refilled = "bottle_refilled"   # code of the ingredient: the empty bottle was changed
     light_on = "light_on"
     light_off = "light_off"

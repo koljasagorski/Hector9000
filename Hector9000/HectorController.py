@@ -68,6 +68,8 @@ class HectorController:
         self.LED = True
         self.db = db.Database()
         self.empty = self._load_empty()
+        self.alcohol = self._load_alcohol()
+        drinks.set_alcohol(self.alcohol)
         self.system = HectorSystem.HectorSystem(
             commands=HectorConfig.config.get("system"), log=debug)
 
@@ -83,7 +85,8 @@ class HectorController:
                 "color": drinks.color_of(drinkitem),
                 # what is in it: the UI picks the drinks for its cocktail wizard by this
                 "ingredients": [{"code": code, "name": drinks.ingredients[code][0], "ml": ml,
-                                 "alcohol": bool(drinks.ingredients[code][1])}
+                                 "alcohol": bool(drinks.ingredients[code][1]),
+                                 "recipe_ml": drinks.recipe_ml(drinkitem["name"], code)}
                                 for action, code, ml in (s for s in drinkitem["recipe"] if s[0] == "ingr")]}
             datalist.append(data)
             idOfDrink = idOfDrink + 1
@@ -165,6 +168,41 @@ class HectorController:
         except Exception as e:
             warning("empty bottles not loaded: %s" % e)
             return frozenset()
+
+    def _load_alcohol(self):
+        try:
+            amounts = json.loads(self.db.load_Setting("alcohol_ml", "{}"))
+            return amounts if isinstance(amounts, dict) else {}
+        except Exception as e:
+            warning("alcohol amounts not loaded: %s" % e)
+            return {}
+
+    def _do_set_alcohol(self, msg):
+        """{"name": drink, "ml": {code: ml}}: how much of its spirits a drink gets from now on."""
+        name, ml, ok = None, {}, False
+        try:
+            data = json.loads(msg.payload.decode("utf-8"))
+            name, ml = data["name"], data["ml"]
+            ok = (not getattr(msg, "retain", False) and bool(ml)
+                  and all(drinks.valid_alcohol(name, code, amount) for code, amount in ml.items()))
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            warning("set_alcohol not understood: %s" % e)
+        if ok:
+            # an amount as in the recipe is not kept: a later change of the recipe counts again
+            own = {code: amount for code, amount in dict(self.alcohol.get(name) or {}, **ml).items()
+                   if amount != drinks.recipe_ml(name, code)}
+            amounts = {other: value for other, value in self.alcohol.items() if other != name}
+            if own:
+                amounts[name] = own
+            try:
+                self.db.save_Setting("alcohol_ml", json.dumps(amounts, sort_keys=True))
+                self.alcohol = amounts
+                drinks.set_alcohol(amounts)
+            except Exception as e:
+                ok = False
+                self.report_error("controller", "Alkoholmenge nicht gespeichert: %s" % e)
+        self.client.publish(self.get_returnTopic(msg.topic), json.dumps(
+            {"name": name if isinstance(name, str) else None, "ok": ok, "ml": ml if ok else {}}), qos=1)
 
     def _publish_bottles(self):
         """Retained: a display that starts later knows at once which drinks cannot be made."""
@@ -421,6 +459,8 @@ class HectorController:
                 self._do_get_positions(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.bottle_refilled:
                 self._do_bottle_refilled(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_alcohol:
+                self._do_set_alcohol(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_servo:
                 self._do_get_servo(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_allservos:
