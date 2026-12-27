@@ -150,10 +150,9 @@ Nach Änderungen: `sudo systemctl restart hector-stats`. Die Datei kann nur `roo
 auf GitHub neuer ist. Installiert wird nur, wenn
 
 - die CI (`ci.yml`) **genau dieses Commits** in beiden Repos grün ist,
-- kein Getränk läuft und das Display eine kurze Pause meldet: 30 Sekunden keine Berührung, niemand mitten in der Auswahl, letztes
-  Getränk samt Spenden-QR und Dank seit 10 Sekunden vorbei. Mit dieser Antwort sperrt sich das Display bis zum Ergebnis selbst.
-  Antwortet kein Display (oder ein altes), muss der Hardware-Server 3 Minuten nichts getan haben,
-- das letzte Update mindestens 10 Minuten her ist (mehrere Merges kurz nacheinander: ein Neustart statt vieler),
+- gerade kein Getränk läuft (auch Spenden-QR und Dank danach sind vorbei). Der Timer fragt das Display; sagt es `free`, sperrt es sich
+  bis zum Ergebnis selbst, auch wenn jemand gerade auswählt. Antwortet kein Display (oder ein altes), muss der Hardware-Server
+  3 Minuten nichts getan haben,
 - das Wartungsmenü nicht offen und der Schreibschutz (`hector-overlay`) aus ist.
 
 Die Minutenprüfung ist ein `git ls-remote` und zählt nicht zum Limit der GitHub-API (60 Abfragen pro Stunde und IP ohne Anmeldung). Die
@@ -177,7 +176,7 @@ journalctl -u hector-update-now         # Protokoll der Läufe über den Knopf a
 
 Am Display geht es ohne Shell: Einstellungen, „Update einspielen“, zweimal tippen. Der Controller startet dann
 `hector-update-now.service`; mehr als genau diesen Befehl erlaubt sudoers nicht, und vom Display kommt keine Angabe mit. Es gelten
-dieselben Bedingungen wie oben (grüne CI, Rückweg), mit zwei Ausnahmen: `AUTO_UPDATE=0` und die 10 Minuten Abstand zählen nicht, und statt auf eine Pause zu warten reicht es,
+dieselben Bedingungen wie oben (grüne CI, Rückweg), mit zwei Ausnahmen: `AUTO_UPDATE=0` zählt nicht, und das Display wird nicht gefragt, es reicht,
 dass gerade nichts läuft. Das gilt, wenn Controller und Hardware-Server auf eine Frage per MQTT antworten, denn bei Getränk, Reinigen
 und Pumpen tun sie das nicht. Kommt keine Antwort, gilt wieder die 3-Minuten-Regel. Wie es läuft, meldet
 `hector-update --now` auf `Hector9000/system/update/state` (retained): `checking`, `loading`, `installing`, am Ende `updated`, `current`,
