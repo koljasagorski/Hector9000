@@ -170,7 +170,9 @@ journalctl -u hector-update-now         # Protokoll der Läufe über den Knopf a
 
 Am Display geht es ohne Shell: Einstellungen, „Update einspielen“, zweimal tippen. Der Controller startet dann
 `hector-update-now.service`; mehr als genau diesen Befehl erlaubt sudoers nicht, und vom Display kommt keine Angabe mit. Es gelten
-dieselben Bedingungen wie oben (grüne CI, 3 Minuten Ruhe, Rückweg), nur `AUTO_UPDATE=0` zählt hier nicht. Wie es läuft, meldet
+dieselben Bedingungen wie oben (grüne CI, Rückweg), mit zwei Ausnahmen: `AUTO_UPDATE=0` zählt nicht, und statt 3 Minuten Ruhe reicht es,
+dass gerade nichts läuft. Das gilt, wenn Controller und Hardware-Server auf eine Frage per MQTT antworten, denn bei Getränk, Reinigen
+und Pumpen tun sie das nicht. Kommt keine Antwort, gilt wieder die 3-Minuten-Regel. Wie es läuft, meldet
 `hector-update --now` auf `Hector9000/system/update/state` (retained): `checking`, `loading`, `installing`, am Ende `updated`, `current`,
 `busy`, `ci`, `offline`, `rejected`, `readonly`, `space`, `running` oder `failed`.
 
