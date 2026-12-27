@@ -12,6 +12,7 @@
 #     Hector9000/event/dose_done   a drink ended (ok / partial / failed / aborted)
 #     Hector9000/event/bottles     retained: which bottles are empty, which drinks miss something
 #     Hector9000/event/refilled    an empty bottle was changed (code)
+#     Hector9000/event/glass       retained: is the check for an empty glass switched on
 #     Hector9000/event/facts       retained, from the statistics: numbers for the idle screen
 #     Hector9000/event/talks       retained, from the statistics: next talks for the idle screen (utils/Schedule.py)
 #     Hector9000/get_stats         question of the display, answered on get_stats/return (see stats_answer)
@@ -31,6 +32,7 @@ TOPIC_STEP = PREFIX + "event/step"
 TOPIC_DOSE_DONE = PREFIX + "event/dose_done"
 TOPIC_BOTTLES = PREFIX + "event/bottles"
 TOPIC_REFILLED = PREFIX + "event/refilled"
+TOPIC_GLASS = PREFIX + "event/glass"
 TOPIC_FACTS = PREFIX + "event/facts"
 TOPIC_TALKS = PREFIX + "event/talks"
 TOPIC_GET_STATS = PREFIX + "get_stats"
@@ -39,7 +41,7 @@ TOPIC_DOOM = PREFIX + "event/doom"
 TOPIC_STATUS = PREFIX + "status/"
 
 LEVELS = ("info", "warning", "error", "critical")
-PHASES = ("arm_out", "pour", "poured", "refill", "aborted", "arm_in", "end")
+PHASES = ("arm_out", "glass", "pour", "poured", "refill", "aborted", "arm_in", "end")
 STATUSES = ("ok", "partial", "failed", "aborted")
 
 # nobody should be able to flood the database through MQTT
@@ -65,11 +67,14 @@ def dose_started(drink_id, name, alcohol, cup_ml, plan, now=None):
     })
 
 
-def step_event(phase, drink_id, drink, steps, step=0, ing=None, dosed=None, status=None, had=0, now=None):
+def step_event(phase, drink_id, drink, steps, step=0, ing=None, dosed=None, status=None, had=0, glass=None,
+               now=None):
     """One phase of a drink, in this order: arm_out, (pour, poured) per ingredient, [aborted,]
     arm_in, end. ing: entry of the plan (pour, poured), dosed: HectorAPI.dose_result (poured),
     status: how the drink ended (end). A bottle that runs empty: poured, refill (repeated while the
-    machine waits), then pour and poured again for the rest; had: ml that were in the glass before."""
+    machine waits), then pour and poured again for the rest; had: ml that were in the glass before.
+    No empty glass: arm_out, glass (repeated while the machine waits; glass: "none" or "full", the last
+    drink is still there), then arm_out again or aborted."""
     if phase not in PHASES:
         raise ValueError("unknown phase %r" % phase)
     data = {"phase": phase, "drink_id": int(drink_id), "drink": _text(drink),
@@ -82,6 +87,8 @@ def step_event(phase, drink_id, drink, steps, step=0, ing=None, dosed=None, stat
     if dosed:
         data.update(poured_ml=dosed["ml"], duration_s=dosed["s"], first_s=dosed["first_s"],
                     result=dosed["result"])
+    if glass:
+        data["glass"] = glass
     if status:
         data["status"] = status
     data["ts"] = time.time() if now is None else now
@@ -109,6 +116,10 @@ def bottles_event(empty, missing):
 
 def refilled_event(code, now=None):
     return json.dumps({"code": _text(code, 50), "ts": time.time() if now is None else now})
+
+
+def glass_event(on):
+    return json.dumps({"check": bool(on)}, separators=(",", ":"))
 
 
 def facts_event(stats):

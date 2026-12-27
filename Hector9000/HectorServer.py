@@ -19,6 +19,7 @@ import time
 import re
 import traceback
 from Hector9000.conf import mqttTopics
+from Hector9000.utils.GlassWatch import GlassWatch
 from Hector9000.utils.HectorAPI import dose_result
 import os
 
@@ -103,6 +104,45 @@ def do_scale_readout():
     except Exception as e:      # a dead scale is no reason to restart; "nan" is an answer, but no weight
         error("scale readout: %s" % e)
         return "nan"
+
+
+glass = GlassWatch()
+GLASS_IDLE_S = 5        # look at the scale only when nothing has happened for so long ...
+GLASS_EVERY_S = 2       # ... and then so often (0.6 s each)
+GLASS_BROKEN_S = 60     # a dead scale takes a second to say so
+next_look = 0.0
+
+
+def watch_glass():
+    """Called again and again by the main client. Writes nothing into the log: hector-update takes any
+    line of this service for work and would wait forever."""
+    global next_look
+    if time.monotonic() < next_look:
+        return
+    pause = GLASS_EVERY_S
+    try:
+        glass.see(hector.scale_steady(), time.monotonic())
+    except Exception:
+        glass.see(None, time.monotonic())
+        pause = GLASS_BROKEN_S
+    next_look = time.monotonic() + pause
+
+
+def do_glass_check():
+    """A scale that does not work must not keep anybody from the drink: "unknown"."""
+    try:
+        return glass.check(hector.scale_steady())
+    except Exception as e:
+        error("glass check: %s" % e)
+        return "unknown"
+
+
+class IdleClient(mqtt.Client):
+    """loop_forever() calls loop_misc() at least once a second, but never while on_message works."""
+
+    def loop_misc(self):
+        watch_glass()
+        return super().loop_misc()
 
 
 def do_scale_tare():
@@ -310,6 +350,14 @@ def restart_if_a_valve_is_stuck():
 
 
 def on_message(client, userdata, msg):
+    global next_look
+    try:
+        handle_message(client, msg)
+    finally:
+        next_look = max(next_look, time.monotonic() + GLASS_IDLE_S)
+
+
+def handle_message(client, msg):
     topic = str(msg.topic)
     if topic.endswith("progress"):
         return      # our own, twice a second: not into the log (SD card)
@@ -336,6 +384,10 @@ def on_message(client, userdata, msg):
     elif topic == mqttTopics.HardwareTopics.scale_readout:
         res = do_scale_readout()
         client.publish(MainTopic + topic + "/return", res)
+    elif topic == mqttTopics.HardwareTopics.glass_check:
+        client.publish(MainTopic + topic + "/return", do_glass_check())
+    elif topic == mqttTopics.HardwareTopics.glass_anyway:
+        glass.anyway()
     elif topic == mqttTopics.HardwareTopics.scale_tare:
         do_scale_tare()
     elif topic == mqttTopics.HardwareTopics.pump_stop:
@@ -375,6 +427,7 @@ def on_message(client, userdata, msg):
         client.publish(MainTopic + topic + "/return", msg.payload, qos=1)
     elif topic == mqttTopics.HardwareTopics.valve_dose:
         res = do_valve_dose(msg.payload.decode("utf-8", "replace"))
+        glass.poured(res["ml"])
         # through the client of the progress messages, so that it cannot overtake them
         publish_live("/return", res, qos=1)
         log("Return Send - Dosing Complete: " + res["result"])
@@ -454,7 +507,7 @@ def main():
         do_reset()
         log("starting")
         start_live()
-        client = mqtt.Client(client_id="HectorServer")
+        client = IdleClient(client_id="HectorServer")
         client.on_message = on_message
         client.on_connect = on_connect
         client.on_subscribe = on_subscribe

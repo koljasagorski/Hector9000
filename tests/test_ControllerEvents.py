@@ -605,3 +605,73 @@ def test_broken_own_drinks_in_the_database_break_nothing(own):
         own.db.save_Setting("own_drinks", text)
         drinks.set_own(own._load_own()["drinks"])
         assert drinks.own_drinks == []
+
+
+# ---------------------------------------------------------------- empty glass --
+class GlassHector(FakeHector):
+    """Tells one state after the other, the last one for ever."""
+
+    def __init__(self, *states, **k):
+        super().__init__(**k)
+        self.states = list(states)
+
+    def glass_check(self):
+        self.calls.append("glass_check")
+        return self.states.pop(0) if len(self.states) > 1 else self.states[0]
+
+
+@pytest.mark.parametrize("state", ["ok", "unknown", "unsteady", None])
+def test_only_a_clear_no_stops_a_drink(controller, state):
+    steps = order(controller, GlassHector(state))
+    assert steps[-1]["status"] == "ok" and "glass" not in [s["phase"] for s in steps]
+    assert controller.hector.waits == []
+
+
+def test_the_drink_waits_for_a_glass_and_starts_by_itself(controller):
+    hector = GlassHector("full", "none", "unsteady", "ok", "none", "ok", "ok")
+    steps = order(controller, hector)
+    assert [s["phase"] for s in steps[:5]] == ["arm_out", "glass", "glass", "arm_out", "pour"]
+    assert [s["glass"] for s in steps[1:3]] == ["full", "none"] and steps[-1]["status"] == "ok"
+    assert hector.states == ["ok"] and "glass_anyway" not in hector.calls
+    assert hector.calls.index("arm_out") > max(i for i, c in enumerate(hector.calls) if c == "glass_check")
+
+
+def test_go_anyway(controller):
+    hector = GlassHector("none", answers=[None, "go"])
+    steps = order(controller, hector)
+    assert steps[-1]["status"] == "ok" and "glass_anyway" in hector.calls and hector.waits == [True, False]
+
+
+def test_abort_while_it_waits_for_a_glass(controller):
+    hector = GlassHector("none", answers=["aborted"])
+    steps = order(controller, hector)
+    assert [s["phase"] for s in steps] == ["arm_out", "glass", "aborted", "arm_in", "end"]
+    assert steps[-1]["status"] == "aborted" and hector.dosed == []
+
+
+def test_nobody_brings_a_glass(controller):
+    controller.GLASS_S = 0.05
+    steps = order(controller, GlassHector("none"))
+    assert steps[-1]["status"] == "aborted" and controller.hector.dosed == []
+    assert controller.client.events(Events.TOPIC_ERROR) == []
+
+
+def test_the_check_can_be_switched_off(controller):
+    saved = {}
+    controller.db.save_Setting = saved.__setitem__
+    controller.db.load_Setting = lambda name, default: saved.get(name, default)
+    assert controller._load_glass() is True
+    controller.on_message(None, None, Msg("Hector9000/set_glass_check", b"0"))
+    assert controller.client.sent[-1] == (Events.TOPIC_GLASS, '{"check":false}', True)
+    assert controller._load_glass() is False
+    steps = order(controller, GlassHector("none"))
+    assert steps[-1]["status"] == "ok" and "glass_check" not in controller.hector.calls
+    controller.on_message(None, None, Msg("Hector9000/set_glass_check", b"what"))
+    assert controller.glass_on is False
+
+
+def test_the_check_does_not_touch_the_pause_for_an_empty_bottle(controller):
+    hector = GlassHector("ok", "full", results=["timeout"], answers=["go"])
+    steps = order(controller, hector)
+    assert steps[-1]["status"] == "ok" and hector.calls.count("glass_check") == 1
+    assert "refill" in [s["phase"] for s in steps] and "glass" not in [s["phase"] for s in steps]

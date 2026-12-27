@@ -67,6 +67,8 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
                 self._dose = data
         elif topic in ("scale_readout/return", "arm_position/return"):
             self._answers[topic] = float(payload)
+        elif topic == "glass_check/return":
+            self._answers[topic] = payload
         else:
             print("REMOTE WARNING: Unknown topic in HectorRemote")
 
@@ -76,7 +78,8 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
             *self.OrderTopics, self.AbortTopic, self.ResumeTopic,
             self.MainTopic + "drink_start/return",
             self.MainTopic + "valve_dose/progress", self.MainTopic + "valve_dose/return",
-            self.MainTopic + "scale_readout/return", self.MainTopic + "arm_position/return")])
+            self.MainTopic + "scale_readout/return", self.MainTopic + "glass_check/return",
+            self.MainTopic + "arm_position/return")])
 
     def __init__(self):
         self.client = mqtt.Client(client_id="HectorRemote")
@@ -136,7 +139,7 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
             return self._aborted
 
     def wait_refill(self, seconds, first=False):
-        """The answer of the people while a bottle is changed: "go", "skip", "aborted", None = none yet.
+        """The answer of the people while the drink waits (bottle, glass): "go", "skip", "aborted", None = none yet.
         first: forget what was pressed before (a second tap on the button of the last pause)."""
         with self._changed:
             if first:
@@ -144,6 +147,13 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
             self._changed.wait_for(lambda: self._aborted or self._resume in ("go", "skip"), seconds)
             answer, self._resume = self._resume, None
             return "aborted" if self._aborted else answer if answer in ("go", "skip") else None
+
+    def glass_check(self):
+        """See GlassWatch.check(). None = the server does not answer."""
+        return self._ask(mqttTopics.HardwareTopics.glass_check)
+
+    def glass_anyway(self):
+        self.pub_with_subtopic(mqttTopics.HardwareTopics.glass_anyway)
 
     def light_on(self):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.light_on)

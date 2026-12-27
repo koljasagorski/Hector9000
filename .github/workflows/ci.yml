@@ -37,7 +37,7 @@ jobs:
           python -m pytest -q
           tests/test_Stats.py tests/test_StatsServer.py tests/test_StatsShare.py tests/test_Schedule.py tests/test_Notifier.py
           tests/test_NotifySettings.py tests/test_Watchdog.py tests/test_ControllerEvents.py tests/test_Abort.py
-          tests/test_HectorConfig.py tests/test_HectorSystem.py tests/test_DeployLayout.py tests/test_HectorUpdate.py tests/test_hx711.py tests/test_Menu.py
+          tests/test_HectorConfig.py tests/test_HectorSystem.py tests/test_DeployLayout.py tests/test_HectorUpdate.py tests/test_hx711.py tests/test_Menu.py tests/test_GlassWatch.py
       - name: Start a local MQTT broker
         run: |
           sudo apt-get update -qq

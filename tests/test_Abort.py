@@ -673,7 +673,7 @@ def test_nothing_runs_on_when_the_process_ends(rig, server, monkeypatch, how, to
                 server.hector.valve_open(3)
                 raise RuntimeError("boom")
 
-    monkeypatch.setattr(server.mqtt, "Client", lambda client_id: Main())
+    monkeypatch.setattr(server, "IdleClient", lambda client_id: Main())
     monkeypatch.setattr(server, "do_reset", lambda: None)
     monkeypatch.setattr(server, "start_live", lambda: None)
     old, start = signal.getsignal(signal.SIGTERM), time.monotonic()
@@ -926,3 +926,39 @@ def test_a_dead_scale_does_not_end_the_server(rig, server):
     server.on_message(main, None, Msg("Hardware/scale_tare", b"true"))
     server.on_message(main, None, Msg("Hardware/scale_readout", b"true"))
     assert main.sent == [("scale_readout/return", "nan", 0)]
+
+
+# ----------------------------------------------------------- empty glass --
+def test_the_weight_without_tare(hw):
+    values = []
+    hw.hx.read_average = lambda times: values.pop(0) * hw.hx.REFERENCE_UNIT
+    hw.hx.REFERENCE_UNIT = 2145
+    values += [812.0, 813.0]
+    assert hw.scale_steady() == 812.5
+    values += [812.0, 830.0]
+    assert hw.scale_steady() is None
+
+
+def test_a_dead_scale_never_asks_for_a_glass_and_writes_no_log(server, monkeypatch, capsys):
+    def dead():
+        raise RuntimeError("HX711 scale does not answer")
+    monkeypatch.setattr(server.hector, "scale_steady", dead, raising=False)
+    monkeypatch.setattr(server, "next_look", 0.0)
+    capsys.readouterr()
+    server.watch_glass()
+    assert capsys.readouterr().out == "" and server.next_look > time.monotonic() + 30
+    main = Client()
+    server.on_message(main, None, Msg("Hardware/glass_check", b"true"))
+    assert main.sent[-1][:2] == ("glass_check/return", "unknown")
+
+
+def test_the_scale_is_left_alone_while_something_happens(server, monkeypatch):
+    looks = []
+    monkeypatch.setattr(server.hector, "scale_steady", lambda: looks.append(1) or 0.0, raising=False)
+    server.on_message(Client(), None, Msg("Hardware/light_off", b"true"))
+    server.watch_glass()
+    assert looks == []
+    monkeypatch.setattr(server, "next_look", 0.0)
+    server.watch_glass()
+    server.watch_glass()
+    assert looks == [1]
