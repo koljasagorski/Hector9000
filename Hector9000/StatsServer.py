@@ -316,6 +316,18 @@ class StatsApp:
         out["clock"] = {"server_time": now, "synced": self.synced}
         return out
 
+    def on_mqtt(self, topic, payload, now, retained=False):
+        """One message from the broker. Never raises: that would end the MQTT thread."""
+        if topic == Events.TOPIC_GET_STATS:
+            if retained:
+                return
+            try:
+                self.publish(Events.TOPIC_GET_STATS + "/return", Events.stats_answer(self.public_stats(now)))
+            except Exception as e:
+                log("get_stats failed: %r" % e)
+            return
+        self.recorder.handle(topic, payload, now, retained)
+
     def overview(self, now=None):
         now = self.clock() if now is None else now
         h = self.last_health or {}
@@ -754,7 +766,7 @@ def run_mqtt(app, host):
         c.publish(Events.TOPIC_STATUS + "stats", "online", retain=True)
 
     def on_message(c, userdata, msg):
-        app.recorder.handle(msg.topic, msg.payload, time.time(), bool(msg.retain))
+        app.on_mqtt(msg.topic, msg.payload, time.time(), bool(msg.retain))
 
     client.on_connect, client.on_message = on_connect, on_message
     client.will_set(Events.TOPIC_STATUS + "stats", "offline", retain=True)
