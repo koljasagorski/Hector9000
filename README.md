@@ -49,6 +49,8 @@ To start the software run:
 Add Drinks
 ---
 
+The easy way: on the touch screen, settings, "Eigene Cocktails" (see the end of this file). For the built-in list:
+
 To add a new Drink you have to modify the `drinks.py` file and add a new item into the `drink_list` array formatted as followed:
 
 	{
@@ -124,6 +126,13 @@ poured until the next drink starts. `HectorController.py` publishes what is bein
 | `Hector9000/Hardware/valve_dose/progress` | about twice a second while pouring: `{"valve":4,"ml":17,"target":40,"s":2.1}` |
 | `Hector9000/get_positions` | answer on `/return`: which bottle is on which position (1 to 12) |
 | `Hector9000/set_alcohol` | `{"name": "Gin & Tonic", "ml": {"gin": 35}}`: how much of its spirits a drink gets (5 to 100 ml for a 400 ml cup), kept in the database; answer with `ok` on `/return` |
+| `Hector9000/get_own_drinks` | answer on `/return`: the drinks made on the display, the connected bottles and the limits |
+| `Hector9000/save_own_drink` | `{"name": "Mate Spezial", "ingredients": [{"code": "rum", "ml": 40}, {"code": "mate", "ml": 150}]}` makes a new drink, with `"id"` it changes one; answer with `ok`, `id` and `reason` (`invalid`, `taken`, `full`, `gone`, `storage`) |
+| `Hector9000/delete_own_drink` | `{"id": 1001}` |
+
+Drinks made on the display are kept in the database (setting `own_drinks`), numbered from 1001; a number is never used
+again. At most 300 ml together and 100 ml spirits (for a 400 ml cup), 6 ingredients, only from bottles that are connected.
+If one of its bottles is not connected any more, the drink leaves the menu until the bottle is back.
 
 The details are in `Hector9000/utils/Events.py`, `HectorServer.py` and `HectorRemote.py`.
 

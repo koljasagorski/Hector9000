@@ -455,3 +455,142 @@ def test_broken_amounts_in_the_database_change_nothing():
     before = [d["recipe"] for d in drinks.available_drinks]
     drinks.set_alcohol({drinks.available_drinks[1]["name"]: 7, "gone": {"gin": 20}, drinks.available_drinks[2]["name"]: {"gin": 9999}})
     assert [d["recipe"] for d in drinks.available_drinks] == before
+
+
+# ------------------------------------------------ drinks made on the display --
+@pytest.fixture
+def own(tmp_path, monkeypatch):
+    from Hector9000.conf.database import Database
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    c = HC.HectorController.__new__(HC.HectorController)
+    c.TopicPrefix, c.db, c.client, c.LED, c.hector = "Hector9000/", Database(), FakeClient(), False, FakeHector()
+    yield c
+    drinks.set_own([])
+
+
+def send(c, topic, payload, retain=False):
+    msg = Msg("Hector9000/" + topic, payload if isinstance(payload, bytes) else json.dumps(payload).encode())
+    msg.retain = retain
+    c.on_message(None, None, msg)
+    return c.client.events("Hector9000/%s/return" % topic)[-1]
+
+
+def mix(**ml):
+    return [{"code": code, "ml": amount} for code, amount in ml.items()]
+
+
+def listed(c):
+    return {d["id"]: d for d in json.loads(c.available_drinks_as_JSON())["drinks"]}
+
+
+def test_an_own_drink_is_on_the_menu_and_can_be_ordered(own):
+    before = listed(own)
+    assert send(own, "save_own_drink", {"name": "  Mate  Spezial ", "ingredients": mix(rum=40, mate=150)}) == \
+        {"ok": True, "id": 1001, "reason": None}
+    menu = listed(own)
+    assert {i: d for i, d in menu.items() if i != 1001} == before     # nobody else changed the number
+    assert own.client.events("Hector9000/get_drinks/return")[-1]["drinks"] == list(menu.values())
+    drink = menu[1001]
+    assert (drink["name"], drink["alcohol"], drink["own"]) == ("Mate Spezial", True, True) and drink["color"]
+    assert [(i["code"], i["ml"], i["alcohol"]) for i in drink["ingredients"]] == [("rum", 40, True), ("mate", 150, False)]
+    asked = Msg("Hector9000/get_ingredientsForDrink", b"1001")
+    own.on_message(None, None, asked)
+    assert own.client.events("Hector9000/get_ingredientsForDrink/return")[-1]["name"] == "Mate Spezial"
+
+    own.on_message(None, None, Msg("Hector9000/doseDrink", b"1001"))
+    assert own.hector.amounts == [40, 150]
+    assert own.hector.dosed == [drinks.available_ingredients.index(c) for c in ("rum", "mate")]
+    assert own.client.events(Events.TOPIC_DOSE)[0]["alcohol"] is True
+    assert own.client.events(Events.TOPIC_DOSE_DONE)[0]["status"] == "ok"
+
+    assert send(own, "save_own_drink", {"name": "Safter", "ingredients": mix(oj=100, lemon=10)})["id"] == 1002
+    assert listed(own)[1002]["alcohol"] is False
+
+
+def test_an_empty_bottle_counts_for_own_drinks_too(own):
+    own.empty = frozenset(["rum"])
+    send(own, "save_own_drink", {"name": "Eigener", "ingredients": mix(rum=40, mate=150)})
+    assert bottles(own)[-1]["drinks"]["1001"] == ["Rum"]
+
+
+def test_own_drinks_are_changed_deleted_and_survive_a_restart(own):
+    from Hector9000.conf.database import Database
+    send(own, "save_own_drink", {"name": "Eins", "ingredients": mix(rum=40, mate=150)})
+    send(own, "save_own_drink", {"name": "Zwei", "ingredients": mix(gin=40, tonic=150)})
+    assert send(own, "save_own_drink", {"id": 1001, "name": "eins", "ingredients": mix(mate=100)})["ok"]
+    assert send(own, "save_own_drink", {"id": 1001, "name": "ZWEI", "ingredients": mix(mate=100)})["reason"] == "taken"
+    assert send(own, "delete_own_drink", {"id": 1002})["ok"] and send(own, "delete_own_drink", {"id": 1002})["ok"]
+    assert send(own, "save_own_drink", {"id": 1002, "name": "Zwei", "ingredients": mix(mate=100)})["reason"] == "gone"
+
+    own.on_message(None, None, Msg("Hector9000/doseDrink", b"1002"))      # a display with an old list
+    assert own.hector.dosed == [] and own.client.events(Events.TOPIC_DOSE_DONE)[-1]["status"] == "failed"
+
+    drinks.set_own([])
+    own.db = Database()
+    drinks.set_own(own._load_own()["drinks"])
+    assert [d for d in listed(own) if d > 1000] == [1001] and listed(own)[1001]["name"] == "eins"
+    assert send(own, "save_own_drink", {"name": "Drei", "ingredients": mix(mate=100)})["id"] == 1003    # not 1002 again
+
+
+def test_an_order_that_comes_twice_makes_one_drink(own):
+    order = {"name": "Doppelt", "ingredients": mix(rum=40, mate=150)}
+    assert send(own, "save_own_drink", order) == send(own, "save_own_drink", order)
+    assert len(drinks.own_drinks) == 1
+    assert send(own, "save_own_drink", dict(order, ingredients=mix(mate=150)))["reason"] == "taken"
+
+
+@pytest.mark.parametrize("name", ["", "   ", "x" * 25, "a\nb\x00", None, 7, []])
+def test_a_name_must_be_one(own, name):
+    assert send(own, "save_own_drink", {"name": name, "ingredients": mix(mate=100)})["reason"] == "invalid"
+
+
+@pytest.mark.parametrize("items", [
+    [], None, {}, [7], mix(mate=0), mix(mate=-5), mix(mate="50"), mix(mate=True), mix(mate=5.5), mix(mate=301),
+    mix(mate=200, oj=101), mix(rum=60, gin=45), mix(nonsense=20), mix(coke=100), [{"code": [], "ml": 5}], [{"code": "", "ml": 5}],
+    mix(mate=50) + mix(mate=50), mix(gren=5, lemon=5, tonic=5, mate=5, gga=5, oj=5, rum=5)])
+def test_only_what_the_machine_can_mix_is_kept(own, items):
+    assert send(own, "save_own_drink", {"name": "Unfug", "ingredients": items}) == {"ok": False, "id": None, "reason": "invalid"}
+    assert drinks.own_drinks == []
+
+
+def test_nonsense_retained_and_built_in_names_are_refused(own):
+    good = {"name": "Gut", "ingredients": mix(mate=100)}
+    for topic in ("save_own_drink", "delete_own_drink"):
+        for bad in (b"\xff", b"[]", b"", b"7", {}):
+            assert send(own, topic, bad)["ok"] is False
+    assert send(own, "save_own_drink", good, retain=True)["ok"] is False
+    assert send(own, "save_own_drink", dict(good, name="tschunk"))["reason"] == "taken"
+    assert send(own, "save_own_drink", dict(good, id=[]))["ok"] is False
+    assert drinks.own_drinks == []
+
+
+def test_there_is_an_end_to_own_drinks(own):
+    for n in range(drinks.OWN_MAX):
+        assert send(own, "save_own_drink", {"name": "Nr %d" % n, "ingredients": mix(mate=100)})["ok"]
+    assert send(own, "save_own_drink", {"name": "Zu viel", "ingredients": mix(mate=100)})["reason"] == "full"
+
+
+def test_a_drink_without_its_bottle_leaves_the_menu_but_not_the_editor(own, monkeypatch):
+    send(own, "save_own_drink", {"name": "Eins", "ingredients": mix(rum=40, mate=150)})
+    monkeypatch.setattr(drinks, "available_ingredients", ["mate", "", "oj"])
+    assert 1001 not in listed(own)
+    own.on_message(None, None, Msg("Hector9000/get_own_drinks", b"true"))
+    answer = own.client.events("Hector9000/get_own_drinks/return")[-1]
+    assert [(d["id"], d["available"]) for d in answer["drinks"]] == [(1001, False)]
+    assert [i["code"] for i in answer["ingredients"]] == ["mate", "oj"] and answer["limits"]["max_ml"] == 300
+
+
+def test_a_failing_database_changes_nothing(own, monkeypatch):
+    def broken(*a):
+        raise OSError("disk full")
+    monkeypatch.setattr(own.db, "save_Setting", broken)
+    assert send(own, "save_own_drink", {"name": "Eins", "ingredients": mix(mate=150)})["reason"] == "storage"
+    assert drinks.own_drinks == []
+
+
+def test_broken_own_drinks_in_the_database_break_nothing(own):
+    for text in ("nonsense", "[]", '{"drinks": 7}', '{"drinks": [7, {"id": 1001}, {"id": 3, "name": "x"}], "next": "x"}'):
+        own.db.save_Setting("own_drinks", text)
+        drinks.set_own(own._load_own()["drinks"])
+        assert drinks.own_drinks == []
