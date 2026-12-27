@@ -175,6 +175,7 @@ def test_an_empty_bottle_waits_for_people(hector):
         hector.order()                              # the next drink clears the bottle
         assert hector.done()["status"] == "ok"
         assert json.loads(hector.all("event/bottles")[-1])["empty"] == []
+        hector.wait(lambda: hector.all("Hardware/ping"), 2, "the bell")      # after "end": not into the next test
     finally:
         if os.path.exists(empty):
             os.remove(empty)
