@@ -70,14 +70,15 @@ class HectorController:
         self.empty = self._load_empty()
         self.alcohol = self._load_alcohol()
         drinks.set_alcohol(self.alcohol)
+        drinks.set_own(self._load_own()["drinks"])
         self.system = HectorSystem.HectorSystem(
             commands=HectorConfig.config.get("system"), log=debug)
 
     # todo: When drinks are impl in DB this has to be refactored
     def available_drinks_as_JSON(self):
         datalist = []
-        idOfDrink = 1
-        for drinkitem in drinks.available_drinks:
+        for idOfDrink, drinkitem in drinks.on_menu():
+            own = "id" in drinkitem         # made on the display
             data = {
                 "name": drinkitem["name"],
                 "id": idOfDrink,
@@ -86,16 +87,17 @@ class HectorController:
                 # what is in it: the UI picks the drinks for its cocktail wizard by this
                 "ingredients": [{"code": code, "name": drinks.ingredients[code][0], "ml": ml,
                                  "alcohol": bool(drinks.ingredients[code][1]),
-                                 "recipe_ml": drinks.recipe_ml(drinkitem["name"], code)}
+                                 "recipe_ml": ml if own else drinks.recipe_ml(drinkitem["name"], code)}
                                 for action, code, ml in (s for s in drinkitem["recipe"] if s[0] == "ingr")]}
+            if own:
+                data["own"] = True
             datalist.append(data)
-            idOfDrink = idOfDrink + 1
         return json.dumps({"drinks": datalist})
 
     # todo: give all Infos for stearing or ....
     def _get_drink_as_JSON(self, msg):
         drinkid = int(msg.payload)
-        drink = drinks.available_drinks[drinkid - 1]
+        drink = drinks.by_number(drinkid)
         inglist = [{"name": drinks.ingredients[step[1]][0], "ammount": step[2]}
                    for step in drink["recipe"] if step[0] == "ingr"]
         data = {"id": drinkid, "name": drink["name"], "ingredients": inglist}
@@ -204,10 +206,105 @@ class HectorController:
         self.client.publish(self.get_returnTopic(msg.topic), json.dumps(
             {"name": name if isinstance(name, str) else None, "ok": ok, "ml": ml if ok else {}}), qos=1)
 
+    # ------------------------------------------- drinks made on the display --
+    def _load_own(self):
+        """{"next": number of the next one, "drinks": [{"id", "name", "ingredients": [{"code", "ml"}]}]}"""
+        try:
+            own = json.loads(self.db.load_Setting("own_drinks", "{}"))
+            stored = [d for d in own.get("drinks", []) if isinstance(d, dict) and type(d.get("id")) is int]
+            return {"next": max([drinks.OWN_FIRST, int(own.get("next", 0))] + [d["id"] + 1 for d in stored]),
+                    "drinks": stored}
+        except Exception as e:
+            warning("own drinks not loaded: %s" % e)
+            return {"next": drinks.OWN_FIRST, "drinks": []}
+
+    def _save_own(self, own):
+        """None, or "storage" if it could not be saved: then everything stays as it was."""
+        try:
+            self.db.save_Setting("own_drinks", json.dumps(own))
+        except Exception as e:
+            self.report_error("controller", "Eigene Cocktails nicht gespeichert: %s" % e)
+            return "storage"
+        drinks.set_own(own["drinks"])
+        self._publish_bottles()         # a new drink may need an empty bottle
+        self.client.publish(self.TopicPrefix + mqttTopics.APITopics.get_drinks + "/return",
+                            self.available_drinks_as_JSON())
+        return None
+
+    def _do_get_own_drinks(self, msg):
+        """Everything the editor needs: the drinks, also those that miss a bottle, the bottles and the limits."""
+        def item(code, **more):
+            return dict({"code": code, "name": drinks.ingredients[code][0],
+                         "alcohol": bool(drinks.ingredients[code][1])}, **more)
+        here = drinks.available_ingredients
+        self.client.publish(self.get_returnTopic(msg.topic), json.dumps({
+            "drinks": [{"id": d["id"], "name": d["name"], "available": drinks.doable(d, here),
+                        "ingredients": [item(code, ml=ml) for _, code, ml in d["recipe"]]} for d in drinks.own_drinks],
+            "ingredients": [item(code) for code in dict.fromkeys(here) if code in drinks.ingredients],
+            "limits": {"drinks": drinks.OWN_MAX, "name": drinks.OWN_NAME, "ingredients": drinks.OWN_INGREDIENTS,
+                       "min_ml": drinks.OWN_ML[0], "max_ml": drinks.OWN_ML[1], "alcohol_ml": drinks.ALCOHOL_ML[1]}},
+            ensure_ascii=False, separators=(",", ":")))
+
+    def _own_payload(self, msg):
+        data = json.loads(msg.payload.decode("utf-8"))
+        if getattr(msg, "retain", False) or not isinstance(data, dict):
+            raise ValueError("no order")
+        return data
+
+    def _do_save_own_drink(self, msg):
+        """{"name", "ingredients": [{"code", "ml"}]}: a new drink. With "id": changes this one."""
+        number, reason = None, "invalid"
+        try:
+            data = self._own_payload(msg)
+            number, name, recipe = data.get("id"), drinks.own_name(data.get("name")), drinks.own_recipe(data.get("ingredients"))
+            if name and recipe and all(step[1] in drinks.available_ingredients for step in recipe):
+                number, reason = self._keep_own_drink(number, name, recipe)
+        except (ValueError, TypeError, AttributeError) as e:
+            warning("save_own_drink not understood: %s" % e)
+        self._answer_own(msg, number, reason)
+
+    def _keep_own_drink(self, number, name, recipe):
+        """(number, None) or (number, why not)."""
+        own = self._load_own()
+        old = next((d for d in drinks.own_drinks if d["id"] == number), None)
+        if number is not None and old is None:
+            return number, "gone"
+        if number is None:
+            # the display repeats an order when the answer got lost: the drink is there already
+            same = next((d for d in drinks.own_drinks if d["name"] == name and d["recipe"] == recipe), None)
+            if same:
+                return same["id"], None
+        if drinks.name_taken(name, number):
+            return number, "taken"
+        if number is None:
+            if len(own["drinks"]) >= drinks.OWN_MAX:
+                return None, "full"
+            number, own["next"] = own["next"], own["next"] + 1
+            own["drinks"].append({"id": number})
+        entry = {"id": number, "name": name, "ingredients": [{"code": code, "ml": ml} for _, code, ml in recipe]}
+        own["drinks"] = [entry if d["id"] == number else d for d in own["drinks"]]
+        return number, self._save_own(own)
+
+    def _do_delete_own_drink(self, msg):
+        """{"id"}. A drink that is gone already is fine."""
+        number, reason = None, "invalid"
+        try:
+            number = self._own_payload(msg).get("id")
+            if type(number) is int and number >= drinks.OWN_FIRST:
+                own = self._load_own()
+                reason = self._save_own(dict(own, drinks=[d for d in own["drinks"] if d["id"] != number]))
+        except (ValueError, AttributeError) as e:
+            warning("delete_own_drink not understood: %s" % e)
+        self._answer_own(msg, number, reason)
+
+    def _answer_own(self, msg, number, reason):
+        self.client.publish(self.get_returnTopic(msg.topic), json.dumps(
+            {"ok": reason is None, "id": number if type(number) is int else None, "reason": reason}), qos=1)
+
     def _publish_bottles(self):
         """Retained: a display that starts later knows at once which drinks cannot be made."""
         missing = {}
-        for number, drink in enumerate(drinks.available_drinks, 1):
+        for number, drink in drinks.on_menu():
             codes = [step[1] for step in drink["recipe"] if step[0] == "ingr" and step[1] in self.empty]
             if codes:
                 missing[number] = [drinks.ingredients[code][0] for code in dict.fromkeys(codes)]
@@ -303,7 +400,7 @@ class HectorController:
 
     def _dose_drink(self, msg, drinkid, failed):
         debug("start dosing drink")
-        drink = drinks.available_drinks[drinkid - 1]
+        drink = drinks.by_number(drinkid)
         plan = self._plan_dose(drink)
         self._publish_event(Events.TOPIC_DOSE, Events.dose_started(
             drinkid, drink["name"], drinks.alcoholic(drink),
@@ -461,6 +558,12 @@ class HectorController:
                 self._do_bottle_refilled(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_alcohol:
                 self._do_set_alcohol(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_own_drinks:
+                self._do_get_own_drinks(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.save_own_drink:
+                self._do_save_own_drink(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.delete_own_drink:
+                self._do_delete_own_drink(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_servo:
                 self._do_get_servo(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_allservos:

@@ -244,3 +244,73 @@ def set_alcohol(amounts):
             for step in drink["recipe"]])
     for index, drink in enumerate(_recipes):        # every drink keeps its number
         available_drinks[index] = changed(drink)
+
+
+# ------------------------------------------------ drinks made on the display --
+# They are kept in the database (setting "own_drinks") and get numbers of their own that are never
+# used again: a display with an old list must not order another drink than the one it shows.
+
+OWN_FIRST = 1001            # far above the numbers of the drinks in the list above
+OWN_MAX = 40                # so many of them
+OWN_NAME = 24               # letters of a name, more do not fit on a button
+OWN_INGREDIENTS = 6
+OWN_ML = (5, 300)           # least of one ingredient, most of all together (for a 400 ml cup, like all recipes)
+OWN_COLORS = ("#FF3070", "#30C0FF", "#FFB000", "#40FF60", "#B050FF", "#FF6020", "#20FFC0", "#F0FF30")
+
+own_drinks = []             # {"id", "name", "color", "recipe"}, also those that miss a bottle right now
+
+
+def own_name(value):
+    """The name as it is kept, None if it cannot be one."""
+    if not isinstance(value, str) or not value.replace(" ", "").isprintable():
+        return None
+    name = " ".join(value.split())
+    return name if 0 < len(name) <= OWN_NAME else None
+
+
+def own_recipe(items):
+    """[{"code", "ml"}] as a recipe, None if this cannot be mixed: unknown, twice, too little or too much."""
+    if not isinstance(items, list) or not 0 < len(items) <= OWN_INGREDIENTS:
+        return None
+    recipe = []
+    for item in items:
+        code, ml = (item.get("code"), item.get("ml")) if isinstance(item, dict) else (None, None)
+        if not isinstance(code, str) or code not in ingredients or type(ml) is not int or ml < OWN_ML[0]:
+            return None
+        recipe.append(("ingr", code, ml))
+    spirits = sum(ml for _, code, ml in recipe if ingredients[code][1])
+    if len({code for _, code, _ in recipe}) < len(recipe) or spirits > ALCOHOL_ML[1] \
+            or sum(ml for _, _, ml in recipe) > OWN_ML[1]:
+        return None
+    return recipe
+
+
+def set_own(stored):
+    """Takes the own drinks from the database. What is broken is left out."""
+    found = {}
+    for entry in stored if isinstance(stored, list) else []:
+        entry = entry if isinstance(entry, dict) else {}
+        number, name, recipe = entry.get("id"), own_name(entry.get("name")), own_recipe(entry.get("ingredients"))
+        if type(number) is int and number >= OWN_FIRST and name and recipe:
+            found[number] = {"id": number, "name": name, "recipe": recipe,
+                             "color": OWN_COLORS[number % len(OWN_COLORS)]}
+    own_drinks[:] = found.values()
+
+
+def name_taken(name, number=None):
+    """Is there another drink with this name? Amounts and statistics know the drinks by their names."""
+    others = [d["name"] for d in drink_list] + [d["name"] for d in own_drinks if d["id"] != number]
+    return name.casefold() in (other.casefold() for other in others)
+
+
+def on_menu():
+    """(number, drink) of everything that can be ordered."""
+    return list(enumerate(available_drinks, 1)) + [
+        (drink["id"], drink) for drink in own_drinks if doable(drink, available_ingredients)]
+
+
+def by_number(number):
+    for known, drink in on_menu():
+        if known == number:
+            return drink
+    raise ValueError("there is no drink number %s" % number)

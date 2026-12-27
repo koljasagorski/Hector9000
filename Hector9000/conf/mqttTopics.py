@@ -8,6 +8,9 @@ class APITopics:
     get_positions = "get_positions"     # which bottle is on which position (1..12)
     dose_resume = "dose_resume"         # answer to the phase "refill" of a drink: "go" or "skip"
     set_alcohol = "set_alcohol"     # {"name": drink, "ml": {code: ml}}: how much of its spirits a drink gets
+    get_own_drinks = "get_own_drinks"       # drinks made on the display, the bottles and limits for the editor
+    save_own_drink = "save_own_drink"       # {"name", "ingredients": [{"code", "ml"}]}, with "id": change it
+    delete_own_drink = "delete_own_drink"   # {"id"}
     bottle_refilled = "bottle_refilled"   # code of the ingredient: the empty bottle was changed
     light_on = "light_on"
     light_off = "light_off"
