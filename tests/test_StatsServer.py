@@ -777,3 +777,30 @@ def test_a_changed_bottle_is_full_again(app):
     app.recorder.handle("Hector9000/event/refilled", Events.refilled_event("rum", now), now)
     rum = {b["code"]: b for b in app.store.bottle_levels(now)}["rum"]
     assert rum["remaining_ml"] == rum["capacity_ml"]
+
+
+def test_the_display_asks_for_the_statistics(app):
+    seed_demo(app.store, now=app.clock())
+    app.on_mqtt("Hector9000/get_stats", b"true", app.clock())
+    topic, payload, retained = app.published[-1]
+    answer, stats = json.loads(payload), app.public_stats()
+    assert topic == "Hector9000/get_stats/return" and not retained and len(payload.encode()) < 4096
+    assert answer["total"] == stats["totals"]["served"] > 0 and answer["today"] == stats["recent"]["today"]
+    assert answer["drinks"][0] == {"name": stats["by_drink"][0]["name"], "count": stats["by_drink"][0]["count"]}
+    assert 0 < len(answer["ingredients"]) <= 5 and answer["best_day"]["count"] >= answer["today"]
+
+
+def test_statistics_for_the_display_without_drinks_or_with_an_error(app, monkeypatch):
+    empty = json.loads(Events.stats_answer(StatsStore(":memory:").public_stats(app.clock())))
+    assert empty["total"] == 0 and empty["drinks"] == [] and empty["best_day"] is None and empty["since_last_s"] is None
+    before = len(app.published)
+    app.on_mqtt("Hector9000/get_stats", b"true", app.clock(), True)       # an old retained question
+    monkeypatch.setattr(app, "public_stats", lambda now=None: 1 / 0)
+    app.on_mqtt("Hector9000/get_stats", b"true", app.clock())
+    assert len(app.published) == before
+
+
+def test_other_messages_still_reach_the_recorder(app):
+    before = app.recorder.messages
+    app.on_mqtt("Hector9000/event/ui", b'{"action":"bell"}', app.clock())
+    assert app.recorder.messages == before + 1

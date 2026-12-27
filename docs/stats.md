@@ -195,6 +195,10 @@ wenn die Zutat wieder ganz dosiert wurde. Ein klemmendes Ventil sieht genauso au
 
 `Hector9000/event/facts` (retained, alle 2 Minuten) enthält die Zahlen für den Bildschirmschoner: `today`, `today_ml`, `total`, `favorite`.
 
+`Hector9000/get_stats` (Inhalt egal) beantwortet der Statistikdienst auf `Hector9000/get_stats/return` mit den Zahlen für „Statistik“ in den
+Einstellungen am Display: `today`, `today_ml`, `yesterday`, `last_hour`, `since_last_s`, `total`, `total_ml`, `alcoholic`, `best_day`
+(`date`, `count`) und je die ersten fünf aus `drinks` (`name`, `count`) und `ingredients` (`name`, `ml`). Es sind dieselben Zahlen wie auf der Statistikseite.
+
 **Pause mitten im Getränk:** Läuft eine Flasche leer, sind Pumpe und Ventil zu, das Glas bleibt stehen und der Controller sendet
 `event/step` mit der Phase `refill` (alle 10 s wiederholt). `Hector9000/dose_resume` mit `go` dosiert den Rest dieser Zutat, `skip` lässt
 ihn weg; ohne Antwort geht es nach 150 s ohne ihn weiter. Der Abbruch gilt auch in der Pause.

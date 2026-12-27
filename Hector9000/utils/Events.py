@@ -13,6 +13,7 @@
 #     Hector9000/event/bottles     retained: which bottles are empty, which drinks miss something
 #     Hector9000/event/refilled    an empty bottle was changed (code)
 #     Hector9000/event/facts       retained, from the statistics: numbers for the idle screen
+#     Hector9000/get_stats         question of the display, answered on get_stats/return (see stats_answer)
 #     Hector9000/event/error       something went wrong (source, message)
 #     Hector9000/event/doom        the Doom easter egg was closed (seconds)
 #     Hector9000/status/<service>  retained "online" / "offline" (last will)
@@ -30,6 +31,7 @@ TOPIC_DOSE_DONE = PREFIX + "event/dose_done"
 TOPIC_BOTTLES = PREFIX + "event/bottles"
 TOPIC_REFILLED = PREFIX + "event/refilled"
 TOPIC_FACTS = PREFIX + "event/facts"
+TOPIC_GET_STATS = PREFIX + "get_stats"
 TOPIC_ERROR = PREFIX + "event/error"
 TOPIC_DOOM = PREFIX + "event/doom"
 TOPIC_STATUS = PREFIX + "status/"
@@ -113,6 +115,20 @@ def facts_event(stats):
     return json.dumps({"today": stats["recent"]["today"], "today_ml": round(stats["recent"]["today_ml"]),
                        "total": stats["totals"]["served"], "favorite": top and top["name"]},
                       ensure_ascii=False, separators=(",", ":"))
+
+
+def stats_answer(stats, top=5):
+    """What the display shows under settings, statistics, from StatsStore.public_stats()."""
+    recent, totals = stats["recent"], stats["totals"]
+    best = stats["records"]["best_day"]
+    return json.dumps({
+        "today": recent["today"], "today_ml": round(recent["today_ml"]), "yesterday": recent["yesterday"],
+        "last_hour": recent["last_hour"], "since_last_s": recent["since_last_s"],
+        "total": totals["served"], "total_ml": round(totals["volume_ml"]), "alcoholic": totals["alcoholic"],
+        "best_day": best and {"date": best["date"], "count": best["count"]},
+        "drinks": [{"name": _text(d["name"], 100), "count": d["count"]} for d in stats["by_drink"][:top]],
+        "ingredients": [{"name": _text(i["name"], 100), "ml": round(i["ml"])} for i in stats["by_ingredient"][:top]],
+    }, ensure_ascii=False, separators=(",", ":"))
 
 
 def error_event(source, message, level="error", now=None):
