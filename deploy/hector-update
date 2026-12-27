@@ -12,7 +12,7 @@
 # Follows one branch (default master) of the backend and the WebUI repository. A new version is
 # installed only if
 #   - the CI workflow (ci.yml) of exactly this commit is green on GitHub,
-#   - no drink is being made and nobody is at the display: it is asked, and locks itself when it says yes
+#   - no drink is being made: the display is asked, and locks itself when it says so
 #     (Hector9000WebUI/js/update.js). No answer from it: the hardware server must have been quiet for a few
 #     minutes. The button (--now) only waits for what is going on right now,
 #   - nobody is in the maintenance menu and the read-only root (hector-overlay) is off.
@@ -35,8 +35,7 @@ STATS_URL="${HECTOR_STATS_URL:-http://127.0.0.1:8080/api/stats}"
 SETTLE="${HECTOR_UPDATE_SETTLE:-45}"      # seconds the services get to come up (the arm homes first)
 SAMPLE="${HECTOR_UPDATE_SAMPLE:-15}"      # a crash loop restarts every 3-5 s: must show in this time
 MIN_FREE_MB="${HECTOR_UPDATE_MIN_FREE_MB:-300}"
-PAUSE_WAIT="${HECTOR_UPDATE_PAUSE_WAIT:-50}"   # seconds one timer run waits for a pause, the next one goes on
-GAP="${HECTOR_UPDATE_GAP:-600}"           # several versions in a row: the timer installs one in this time
+PAUSE_WAIT="${HECTOR_UPDATE_PAUSE_WAIT:-50}"   # seconds one timer run waits for the end of a drink, the next one goes on
 LOCK_WAIT="${HECTOR_UPDATE_LOCK_WAIT:-150}"    # seconds the button waits for a timer run that only looks
 MAX_TRIES=3                               # failed installations (network, disk) per version
 REPOS=(backend webui)
@@ -246,7 +245,7 @@ main() {
 
     exec 9>"$LOCK"
     # The timer is here every minute, so the button waits for its turn. It cannot hide the messages of a timer
-    # run that installs: the display is locked then, and does not lock itself just after a tap.
+    # run that installs: the display is locked then, and does not lock itself for the timer after a tap on the button.
     flock -n 9 || { [ "$NOW" = 1 ] && tell checking && flock -w "$LOCK_WAIT" 9; } \
         || { tell running; log "already running"; exit 0; }
     trap finish EXIT
@@ -274,10 +273,6 @@ main() {
     log "new version: backend ${old_b:0:7} -> ${new_b:0:7}, webui ${old_w:0:7} -> ${new_w:0:7}"
     tries="$(awk -v b="$new_b" -v w="$new_w" '$1 == b && $2 == w {n = $3} END {print n + 0}' "${STATE}/rejected")"
     if [ "$tries" -ge "$MAX_TRIES" ]; then tell rejected; log "this version failed before, waiting for a newer one (or: sudo hector-update --retry)"; exit 0; fi
-    if [ -z "$mode" ] && [ -n "$deployed" ]; then
-        local age=$(($(date +%s) - $(stat -c %Y "${STATE}/deployed")))
-        if [ "$age" -ge 0 ] && [ "$age" -lt "$GAP" ]; then later wait "the last update was only $((age / 60)) minutes ago"; fi
-    fi
     if [ "$(conf REQUIRE_CI 1)" = 1 ]; then
         if [ -z "$mode" ] && ci_too_soon "$new_b $new_w"; then later ci "CI was not green (yet) a moment ago"; fi
         ci_known_green backend "$new_b" || ci_not_green "$new_b $new_w" "CI of backend ${new_b:0:7} is not green (yet)"
@@ -294,7 +289,7 @@ main() {
         # a kiosk that FAILED also ends in the menu - then the update may be the cure
         systemctl is-failed --quiet hector-kiosk || later busy "maintenance menu is open"
     fi
-    if [ "$NOW" = 0 ] && ! wait_for_pause; then later busy "somebody is at the display"; fi
+    if [ "$NOW" = 0 ] && ! wait_for_pause; then later busy "the display says that a drink is being made"; fi
     if must_wait; then later busy "Hector is busy"; fi
 
     local good packages_old patches args=(--skip-apt)

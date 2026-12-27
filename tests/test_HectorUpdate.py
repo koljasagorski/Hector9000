@@ -55,7 +55,7 @@ class Pi:
             HECTOR_PREFIX=str(tmp / "opt"), HECTOR_UPDATE_CONF=str(tmp / "update.conf"),
             HECTOR_UPDATE_STATE=str(self.state), HECTOR_UPDATE_LOCK=str(tmp / "lock"),
             HECTOR_UPDATE_SETTLE="0", HECTOR_UPDATE_SAMPLE="0", HECTOR_UPDATE_MIN_FREE_MB="1",
-            HECTOR_UPDATE_PAUSE_WAIT="0", HECTOR_UPDATE_GAP="0", HECTOR_UPDATE_LOCK_WAIT="1",
+            HECTOR_UPDATE_PAUSE_WAIT="0", HECTOR_UPDATE_LOCK_WAIT="1",
             GIT_CONFIG_GLOBAL=str(tmp / "gitconfig"), GIT_CONFIG_NOSYSTEM="1")
         (tmp / "gitconfig").write_text(
             '[user]\nname=t\nemail=t@example.org\n[url "%s/"]\ninsteadOf=https://github.com/\n' % (tmp / "hub"))
@@ -322,20 +322,8 @@ def test_the_timer_asks_the_api_rarely_and_the_button_always(pi):
     version, count, at = (pi.state / "ci-wait").read_text().split("|")
     (pi.state / "ci-wait").write_text("%s|%s|%d" % (version, count, int(at) - 200))
     pi.set(ci="success", display="busy\n")
-    for _ in range(2):                                # green, but somebody is at the display
-        assert "somebody is at the display" in pi.run()[1]
+    for _ in range(2):                                # green, but a drink is being made
+        assert "a drink is being made" in pi.run()[1]
     assert asked() == 4                               # both repositories, once
     pi.set(display="free\n")
     assert pi.run()[0] == 0 and pi.head("backend") == new and asked() == 4
-
-
-def test_the_timer_does_not_restart_hector_for_every_single_merge(pi):
-    pi.env["HECTOR_UPDATE_GAP"] = "600"
-    first = pi.push("backend", "file", "new\n")
-    assert pi.run()[0] == 0 and pi.head("backend") == first
-    second = pi.push("backend", "file", "newer\n")
-    assert "last update was only" in pi.run()[1] and pi.head("backend") == first
-    os.utime(str(pi.state / "deployed"), (1, 1))
-    assert pi.run()[0] == 0 and pi.head("backend") == second
-    third = pi.push("backend", "file", "newest\n")
-    assert pi.run("--now")[0] == 0 and pi.head("backend") == third       # the button does not care
