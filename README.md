@@ -61,7 +61,7 @@ To add a new Drink you have to modify the `drinks.py` file and add a new item in
         ]	
     }
 
-All strings in `UPPERCASE` are placeholders, all lowercase strings have to be used literally in the definition. The `INGREDIENTx` names are not cleartext but are identifiers referencing into the `ingredients` list below in the same file. The `AMOUNTx` values are numerical values of the corresponding ingredient's amount in grams. All of a drink together should be 250 (for a 400 ml cup; `tests/test_Menu.py` checks this).
+All strings in `UPPERCASE` are placeholders, all lowercase strings have to be used literally in the definition. The `INGREDIENTx` names are not cleartext but are identifiers referencing into the `ingredients` list below in the same file. The `AMOUNTx` values are numerical values of the corresponding ingredient's amount in grams. All of a drink together should be 220 (for a 400 ml cup; `tests/test_Menu.py` checks this).
 
 At the moment there are only some ingredients but feel free to put in some new. You can add them in src/Hector/conf/database.py .
 Or you can use the WebUI when it is implemented.
