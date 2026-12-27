@@ -99,7 +99,7 @@ def test_successful_dose_publishes_start_and_done(controller):
     start = controller.client.events(Events.TOPIC_DOSE)
     done = controller.client.events(Events.TOPIC_DOSE_DONE)
     assert len(start) == 1 and len(done) == 1
-    assert start[0]["drink_id"] == 1 and start[0]["drink"] == "Kiew Mule"
+    assert start[0]["drink_id"] == 1 and start[0]["drink"] == "Kyjiw Mule"
     ing = start[0]["ingredients"][0]
     assert ing["code"] == "vodka" and ing["ml"] == 60 and ing["alcohol"] is True
     assert done[0]["status"] == "ok" and done[0]["failed"] == []
@@ -458,6 +458,25 @@ def test_the_alcohol_of_a_drink_can_be_changed_and_survives_a_restart(tmp_path, 
 
         assert alcohol(c, {"name": name, "ml": {code: before[code]}})["ok"] and c.alcohol == {}   # as in the recipe
         assert poured(name) == before
+    finally:
+        drinks.set_alcohol({})
+
+
+def test_the_alcohol_of_a_renamed_drink_is_kept(tmp_path, monkeypatch):
+    from Hector9000.conf.database import Database
+    monkeypatch.chdir(tmp_path)
+    c = HC.HectorController.__new__(HC.HectorController)
+    c.TopicPrefix, c.db, c.client = "Hector9000/", Database(), FakeClient()
+    c.db.save_Setting("alcohol_ml", json.dumps({"Kiew Mule": {"vodka": 35}, "Screwdriver": {"vodka": 25}}))
+    c.alcohol = c._load_alcohol()
+    assert c.alcohol == {"Kyjiw Mule": {"vodka": 35}, "Screwdriver": {"vodka": 25}}
+    try:
+        drinks.set_alcohol(c.alcohol)
+        assert poured("Kyjiw Mule")["vodka"] == 35
+        assert alcohol(c, {"name": "Kyjiw Mule", "ml": {"vodka": 30}})["ok"]
+        assert json.loads(c.db.load_Setting("alcohol_ml", "{}"))["Kyjiw Mule"] == {"vodka": 30}
+        c.db.save_Setting("alcohol_ml", '{"Kyjiw Mule": {"vodka": 30}, "Kiew Mule": {"vodka": 35}}')
+        assert c._load_alcohol() == {"Kyjiw Mule": {"vodka": 30}}        # the new name counts
     finally:
         drinks.set_alcohol({})
 

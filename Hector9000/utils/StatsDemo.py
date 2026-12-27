@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 
 # name, alcoholic, [(code, name, ml, alcohol)], popularity
 DRINKS = [
-    ("Kiew Mule", True, [("vodka", "Vodka", 60, True), ("lemon", "Lemon Juice", 10, False),
+    ("Kyjiw Mule", True, [("vodka", "Vodka", 60, True), ("lemon", "Lemon Juice", 10, False),
                            ("gga", "Ginger Ale", 180, False)], 9),
     ("Gin & Tonic", True, [("gin", "Gin", 40, True), ("tonic", "Tonic Water", 120, False)], 8),
     ("Tschunk", True, [("rum", "Rum", 40, True), ("mate", "Club Mate", 120, False)], 10),

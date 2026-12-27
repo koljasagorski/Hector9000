@@ -33,7 +33,8 @@ from collections import Counter
 from datetime import datetime
 from itertools import islice
 
-from Hector9000.utils.StatsStore import COUNTED, drink_name, renamed, taken
+from Hector9000.utils.DrinkNames import drink_name, renamed
+from Hector9000.utils.StatsStore import COUNTED, taken
 
 CHECK_S = 2                # look for new drinks
 REFRESH_S = 900            # sign of life without new drinks

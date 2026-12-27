@@ -6,6 +6,7 @@ from Hector9000.conf import database as db
 from Hector9000.conf import HectorConfig
 from Hector9000.utils import HectorSystem
 from Hector9000.utils import Events
+from Hector9000.utils.DrinkNames import by_new_name
 import webcolors
 import paho.mqtt.client as mqtt
 import time
@@ -201,7 +202,7 @@ class HectorController:
     def _load_alcohol(self):
         try:
             amounts = json.loads(self.db.load_Setting("alcohol_ml", "{}"))
-            return amounts if isinstance(amounts, dict) else {}
+            return by_new_name(amounts) if isinstance(amounts, dict) else {}
         except Exception as e:
             warning("alcohol amounts not loaded: %s" % e)
             return {}
