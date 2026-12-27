@@ -7,7 +7,7 @@
 # connected (table Servos in h9k.db) is on the menu. So a substitute goes away by itself when the
 # real ingredient is back.
 #
-# Every recipe is 300 ml together, for a 400 ml cup. Lemon, lime and grenadine have the share of the
+# Every recipe is 250 ml together, for a 400 ml cup. Lemon, lime and grenadine have the share of the
 # whole drink that tastes right, juice or soda fills it up.
 import webcolors
 
@@ -16,44 +16,44 @@ drink_list = [
     {
         "name": "Extra Schuss Mate",
         "color": "#FFC000",
-        "recipe": [("ingr", "mate", 50)]       # a shot into a drink that is there already: not 300 ml
+        "recipe": [("ingr", "mate", 50)]       # a shot into a drink that is there already: not 250 ml
     }, {
         "name": "Kiew Mule",
         "color": "#80FF20",
         "recipe": [
             ("ingr", "vodka", 60),
-            ("ingr", "lime", 12),
-            ("ingr", "gibe", 228)
+            ("ingr", "lime", 10),
+            ("ingr", "gibe", 180)
         ]
     }, {
         "name": "Kiew Mule",            # without ginger beer and lime
         "color": "#80FF20",
         "recipe": [
             ("ingr", "vodka", 60),
-            ("ingr", "lemon", 12),
-            ("ingr", "gga", 228)
+            ("ingr", "lemon", 10),
+            ("ingr", "gga", 180)
         ]
     }, {
         "name": "Gin & Tonic",
         "color": "#60A0FF",
         "recipe": [
             ("ingr", "gin", 40),
-            ("ingr", "tonic", 260),
+            ("ingr", "tonic", 210),
         ]
     }, {
         "name": "Screwdriver",
         "color": "#FF7000",
         "recipe": [
             ("ingr", "vodka", 40),
-            ("ingr", "oj", 260),
+            ("ingr", "oj", 210),
             ("stir", True),
         ]
     }, {
         "name": "Virgin Sunrise",
         "color": "#FF5010",
         "recipe": [
-            ("ingr", "oj", 270),
-            ("ingr", "gren", 30),
+            ("ingr", "oj", 225),
+            ("ingr", "gren", 25),
             ("umb", True),
         ]
     }, {
@@ -63,9 +63,9 @@ drink_list = [
             ("ping", True),
             ("ingr", "tequila", 50),
             ("ping", True),
-            ("ingr", "oj", 230),
+            ("ingr", "oj", 185),
             ("shake", True),
-            ("ingr", "gren", 20),
+            ("ingr", "gren", 15),
             ("umb", True),
         ]
     },
@@ -74,94 +74,94 @@ drink_list = [
         "color": "#FF9000",
         "recipe": [
             ("ingr", "rum", 20),
-            ("ingr", "mate", 280)
+            ("ingr", "mate", 230)
         ]
     }, {
         "name": "Caipirinha",
         "color": "#20FF20",
         "recipe": [
             ("ingr", "rum", 40),
-            ("ingr", "gga", 260)
+            ("ingr", "gga", 210)
         ]
     }, {
         "name": "Gin and Sin",
         "color": "#FF2050",
         "recipe": [
             ("ingr", "gin", 35),
-            ("ingr", "lime", 60),
+            ("ingr", "lime", 50),
             ("ingr", "gren", 15),
-            ("ingr", "oj", 190)
+            ("ingr", "oj", 150)
         ]
     }, {
         "name": "Gin and Sin",          # without lime
         "color": "#FF2050",
         "recipe": [
             ("ingr", "gin", 35),
-            ("ingr", "lemon", 60),
+            ("ingr", "lemon", 50),
             ("ingr", "gren", 15),
-            ("ingr", "oj", 190)
+            ("ingr", "oj", 150)
         ]
     }, {
         "name": "Horny Bull",
         "color": "#FFD800",
         "recipe": [
             ("ingr", "tequila", 20),
-            ("ingr", "oj", 280)
+            ("ingr", "oj", 230)
         ]
     }, {
         "name": "Monkey Gland",
         "color": "#FF5A46",
         "recipe": [
             ("ingr", "gin", 30),
-            ("ingr", "oj", 250),
-            ("ingr", "gren", 20)
+            ("ingr", "oj", 205),
+            ("ingr", "gren", 15)
         ]
     }, {
         "name": "Margarita",
         "color": "#B0FF30",
         "recipe": [
             ("ingr", "vodka", 20),
-            ("ingr", "oj", 280)
+            ("ingr", "oj", 230)
         ]
     }, {
         "name": "Shirley Temple",
         "color": "#FF1080",
         "recipe": [
-            ("ingr", "gga", 285),
-            ("ingr", "gren", 15)
+            ("ingr", "gga", 238),
+            ("ingr", "gren", 12)
         ]
     }, {
         "name": "Raspberry Zero",
         "color": "#FF0060",
         "recipe": [
-            ("ingr", "oj", 200),
-            ("ingr", "pine", 75),
-            ("ingr", "gren", 25)
+            ("ingr", "oj", 170),
+            ("ingr", "pine", 60),
+            ("ingr", "gren", 20)
         ]
     }, {
         "name": "Raspberry Zero",       # without pineapple juice
         "color": "#FF0060",
         "recipe": [
-            ("ingr", "oj", 250),
-            ("ingr", "lemon", 25),
-            ("ingr", "gren", 25)
+            ("ingr", "oj", 210),
+            ("ingr", "lemon", 20),
+            ("ingr", "gren", 20)
         ]
     }, {
         "name": "Raspberry Pi",
         "color": "#E0004D",
         "recipe": [
-            ("ingr", "oj", 180),
-            ("ingr", "pine", 75),
-            ("ingr", "gren", 25),
+            ("ingr", "oj", 150),
+            ("ingr", "pine", 60),
+            ("ingr", "gren", 20),
             ("ingr", "vodka", 20)
         ]
     }, {
         "name": "Raspberry Pi",         # without pineapple juice
         "color": "#E0004D",
         "recipe": [
-            ("ingr", "oj", 230),
-            ("ingr", "lemon", 25),
-            ("ingr", "gren", 25),
+            ("ingr", "oj", 190),
+            ("ingr", "lemon", 20),
+            ("ingr", "gren", 20),
             ("ingr", "vodka", 20)
         ]
     }
