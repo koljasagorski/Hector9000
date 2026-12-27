@@ -6,7 +6,8 @@ class APITopics:
     get_allservos = "get_allservos"
     set_servo = "set_servo"
     get_positions = "get_positions"     # which bottle is on which position (1..12)
-    dose_resume = "dose_resume"         # answer to the phase "refill" of a drink: "go" or "skip"
+    dose_resume = "dose_resume"         # answer to the phases "refill" ("go" or "skip") and "glass" ("go")
+    set_glass_check = "set_glass_check"     # "1" or "0": look for an empty glass before every drink
     set_alcohol = "set_alcohol"     # {"name": drink, "ml": {code: ml}}: how much of its spirits a drink gets
     get_own_drinks = "get_own_drinks"       # drinks made on the display, the bottles and limits for the editor
     save_own_drink = "save_own_drink"       # {"name", "ingredients": [{"code", "ml"}]}, with "id": change it
@@ -36,6 +37,8 @@ class HardwareTopics:
     arm_in ="arm_in"
     arm_position = "arm_position"
     scale_readout = "scale_readout"
+    glass_check = "glass_check"         # answer: see GlassWatch.check()
+    glass_anyway = "glass_anyway"       # start although the check found no empty glass
     scale_tare = "scale_tare"
     pump_start = "pump_start"
     pump_stop = "pump_stop"

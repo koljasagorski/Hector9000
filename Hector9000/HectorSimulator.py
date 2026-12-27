@@ -132,6 +132,15 @@ class HectorSimulator(api.HectorAPI):
 
         return (self.weight + (time() - self.openedValveAt)) * 5
 
+    def scale_steady(self):
+        # tests: HECTOR_SIM_GLASS=<file> with the grams on the platform ("moving": none)
+        try:
+            with open(os.environ.get("HECTOR_SIM_GLASS") or "") as f:
+                text = f.read().strip()
+        except OSError:
+            return 0.0
+        return None if text == "moving" else float(text or 0)
+
     def scale_tare(self):
         self.weight = 0
         print("scale tare")

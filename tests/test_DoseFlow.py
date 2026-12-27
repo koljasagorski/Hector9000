@@ -94,7 +94,7 @@ class UI:
 def hector(tmp_path_factory):
     cwd = tmp_path_factory.mktemp("hector")         # h9k.db is created in the working directory
     env = dict(os.environ, PYTHONPATH=ROOT, PYTHONUNBUFFERED="1", HECTOR_SIM="1", HECTOR_SIM_SPEED="10",
-               HECTOR_SIM_EMPTY=str(cwd / "empty"))
+               HECTOR_SIM_EMPTY=str(cwd / "empty"), HECTOR_SIM_GLASS=str(cwd / "glass"))
     logs = {name: open(str(cwd / name), "w+") for name in ("server.log", "controller.log")}
     ui = UI()
     procs = [subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -179,6 +179,54 @@ def test_an_empty_bottle_waits_for_people(hector):
     finally:
         if os.path.exists(empty):
             os.remove(empty)
+
+
+def test_no_drink_without_a_glass(hector):
+    """The real server learns the empty platform by itself, while the display keeps quiet."""
+    path = os.path.join(hector.cwd, "glass")
+
+    def stands(grams, seconds=0):
+        with open(path + ".new", "w") as f:
+            f.write(str(grams))
+        os.replace(path + ".new", path)
+        time.sleep(seconds)
+
+    try:
+        stands(20)
+        hector.order()
+        assert hector.done()["status"] == "ok" and not hector.steps("glass")
+        hector.wait(lambda: hector.all("Hardware/ping"), 2, "the bell")
+        stands(20 + sum(ML), 1)
+        before = hector.log("server.log")
+        time.sleep(9)                               # it looks only when nothing has happened for 5 s
+        stands(0, 5)
+        assert hector.log("server.log") == before   # hector-update takes any line for work
+        hector.order()
+        hector.wait(lambda: hector.steps("glass"), 5, "the question for a glass")
+        time.sleep(2)
+        assert not hector.steps("pour") and not hector.all("Hardware/arm_out")
+        assert {s["glass"] for s in hector.steps("glass")} == {"none"}
+        stands(20)
+        assert hector.done(20)["status"] == "ok"
+
+        stands(20 + sum(ML))                        # nobody took the drink away
+        time.sleep(1.1)
+        hector.order()
+        hector.wait(lambda: hector.steps("glass"), 5, "the last drink")
+        assert hector.steps("glass")[0]["glass"] == "full"
+        hector.abort_like_the_ui()
+        assert hector.done()["status"] == "aborted" and not hector.steps("pour")
+
+        stands(0)
+        time.sleep(1.1)
+        hector.order()
+        hector.wait(lambda: hector.steps("glass"), 5, "the question for a glass")
+        hector.send("dose_resume", "go")            # the scale is wrong
+        assert hector.done(20)["status"] == "ok"
+        hector.wait(lambda: hector.all("Hardware/ping"), 2, "the bell")
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
 
 
 def test_abort_in_the_middle_of_an_ingredient_then_the_next_drink_works(hector):

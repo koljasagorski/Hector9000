@@ -49,6 +49,10 @@ class HectorController:
     # the statistics know that it is alive), then it goes on without the rest of this ingredient.
     REFILL_S = 150
     REFILL_TELL_S = 10
+    # No empty glass: so long the drink waits for one (or for "anyway"), then it is off.
+    GLASS_S = 90
+    GLASS_TELL_S = 5
+    glass_on = True
     empty = frozenset()     # codes of the bottles from which nothing came, until they are changed
 
     @staticmethod
@@ -68,6 +72,7 @@ class HectorController:
         self.LED = True
         self.db = db.Database()
         self.empty = self._load_empty()
+        self.glass_on = self._load_glass()
         self.alcohol = self._load_alcohol()
         drinks.set_alcohol(self.alcohol)
         drinks.set_own(self._load_own()["drinks"])
@@ -129,6 +134,7 @@ class HectorController:
         self.client.subscribe(self.TopicPrefix + "#")
         self._publish_event(Events.TOPIC_STATUS + "controller", "online", retain=True)
         self._publish_bottles()
+        self._publish_glass()
         if self.LED:
             self.hector.standart(type=3)
 
@@ -170,6 +176,27 @@ class HectorController:
         except Exception as e:
             warning("empty bottles not loaded: %s" % e)
             return frozenset()
+
+    def _load_glass(self):
+        try:
+            return self.db.load_Setting("glass_check", "1") != "0"
+        except Exception as e:
+            warning("glass check not loaded: %s" % e)
+            return True
+
+    def _publish_glass(self):
+        self._publish_event(Events.TOPIC_GLASS, Events.glass_event(self.glass_on), retain=True)
+
+    def _do_set_glass_check(self, msg):
+        if getattr(msg, "retain", False) or msg.payload not in (b"0", b"1"):
+            warning("ignored set_glass_check")
+        else:
+            self.glass_on = msg.payload == b"1"
+            try:
+                self.db.save_Setting("glass_check", "1" if self.glass_on else "0")
+            except Exception as e:      # it counts until the next start
+                self.report_error("controller", "Glasprüfung nicht gespeichert: %s" % e)
+        self._publish_glass()
 
     def _load_alcohol(self):
         try:
@@ -444,6 +471,8 @@ class HectorController:
             return "failed"
         if self.hector.is_aborted():
             return "aborted"
+        if self._wait_glass(step) == "aborted":
+            return "aborted"
         if self.LED:
             color = drinks.color_of(drink)
             if color:
@@ -501,6 +530,39 @@ class HectorController:
             return "failed"
         return "partial" if failed else "ok"
 
+    def _wait_glass(self, step):
+        """Before anything moves: is there an empty glass? Only a clear "no" stops the drink. "aborted"
+        or None. The people can always say "go": the scale may be wrong."""
+        if not self.glass_on:
+            return None
+        for _ in range(3):
+            state = self.hector.glass_check()
+            if state != "unsteady":
+                break
+        if state not in ("none", "full"):
+            return None
+        end, told, told_at, good, first = time.monotonic() + self.GLASS_S, None, 0.0, 0, True
+        while time.monotonic() < end:
+            seen = state if state in ("none", "full") else told
+            if seen != told or time.monotonic() - told_at >= self.GLASS_TELL_S:
+                told, told_at = seen, time.monotonic()
+                step("glass", glass=told)
+            answer = self.hector.wait_refill(1, first=first)
+            first = False
+            if answer == "aborted":
+                return answer
+            if answer:
+                self.hector.glass_anyway()
+                break
+            state = self.hector.glass_check()
+            good = good + 1 if state not in ("none", "full", "unsteady") else 0
+            if good == 2:               # twice: the hand is gone
+                break
+        else:
+            return "aborted"            # nobody there
+        step("arm_out")
+        return None
+
     def _wait_refill(self, tell):
         """The bottle ran empty: pump and valve are off, the glass stays. "go", "skip", "aborted" or None."""
         for turn in range(self.REFILL_S // self.REFILL_TELL_S):
@@ -556,6 +618,8 @@ class HectorController:
                 self._do_get_positions(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.bottle_refilled:
                 self._do_bottle_refilled(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_glass_check:
+                self._do_set_glass_check(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_alcohol:
                 self._do_set_alcohol(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_own_drinks:

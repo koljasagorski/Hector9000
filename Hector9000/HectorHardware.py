@@ -182,6 +182,13 @@ class HectorHardware(api.HectorAPI):
         weight = self.hx.get_weight(5)
         return weight
 
+    STEADY_G = 2
+
+    def scale_steady(self):
+        """Grams without any tare (only differences mean something), None while something moves."""
+        a, b = (self.hx.read_average(3) / self.hx.REFERENCE_UNIT for _ in range(2))
+        return (a + b) / 2 if abs(a - b) <= self.STEADY_G else None
+
     def scale_tare(self):
         log("scale tare")
         self.hx.tare()

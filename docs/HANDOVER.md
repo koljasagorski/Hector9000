@@ -193,6 +193,18 @@ nur im Container (`debian:bookworm`, arm64), als System des Images im Container 
 * Server und Controller verbinden sich nach einem Neustart des Brokers jetzt selbst neu (`loop_forever`), vorher hingen sie bis zum nächsten Neustart.
 * **Auf dem Gerät noch nicht erprobt** (nur mit nachgebauter und simulierter Hardware): Nachlauf aus dem Schlauch nach dem Schließen, Verhalten der echten Waage mit zwei Threads.
 
+### Leeres Glas vor dem Mixen (2026-12-27)
+
+`utils/GlassWatch.py`, im `HectorServer`. Jede Dosierung tariert mit Glas, deshalb wird hier das Gewicht **ohne** Tara benutzt (`scale_steady`).
+Im Leerlauf (5 s nach dem letzten Auftrag) schaut der Server alle 2 s auf die Waage und lernt die leere Fläche: Sie ist, was übrig bleibt, wenn etwas
+weggenommen wird. Dabei schreibt er **nichts** ins Log, denn `hector-update` hält jede Zeile dieses Dienstes für Arbeit.
+
+* Vor dem Mixen fragt der Controller `Hardware/glass_check`. Nur `none` (weniger als 4 g über der leeren Fläche) und `full` (der letzte Drink steht unberührt da)
+  halten an: Phase `glass`, höchstens 90 s, dann endet der Drink als `aborted`. Zwei gute Messungen starten ihn von selbst, `dose_resume` mit `go` sofort.
+* Alles Unklare (tote Waage, Wackeln, leere Fläche unbekannt) lässt den Drink laufen. Nach einem Neustart ist sie unbekannt, bis einmal ein Glas weggenommen wurde.
+* „Trotzdem mixen“ bei `none` heißt: Die leere Fläche war falsch gelernt. Sie wird vergessen und neu gelernt.
+* Nicht erkennbar: ob ein mitgebrachtes Glas schon etwas enthält. Schwelle und Rauschen sind an der echten Waage nicht geprüft.
+
 ### Zutaten und Positionen (Stand 2026-12-26)
 
 Angeschlossen: 1 Grenadine, 2 Rum, 3 Wodka, 4 Gin, 5 Tequila, 7 Zitronensaft, 8 Tonic, 9 Mate, 10 Ginger Ale, 12 Orangensaft. **6 und 11 sind leer.**
