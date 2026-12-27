@@ -13,9 +13,9 @@ def test_the_connected_bottles_are_the_default():
     assert drinks.available_ingredients == HERE and drinks.available_drinks == drinks.menu(HERE)
 
 
-def test_all_fifteen_drinks_can_be_made_from_what_is_there():
+def test_all_fourteen_drinks_can_be_made_from_what_is_there():
     menu = drinks.menu(HERE)
-    assert len(menu) == 15 and len({d["name"] for d in menu}) == 15
+    assert len(menu) == 14 and len({d["name"] for d in menu}) == 14
     assert all(code in HERE for d in menu for code in codes(d))
     by_name = {d["name"]: d for d in menu}
     assert codes(by_name["Kiew Mule"]) == ["vodka", "lemon", "gga"]
@@ -39,8 +39,7 @@ def size(recipe):
 
 
 def test_every_drink_fills_the_cup_to_250_ml():
-    assert {d["name"]: size(d["recipe"]) for d in drinks.drink_list if size(d["recipe"]) != 250} == {
-        "Extra Schuss Mate": 50}        # goes into a drink that is there already
+    assert {d["name"]: size(d["recipe"]) for d in drinks.drink_list if size(d["recipe"]) != 250} == {}
 
 
 def test_the_glass_stays_as_full_with_every_amount_of_alcohol():

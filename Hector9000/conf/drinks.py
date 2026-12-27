@@ -14,10 +14,6 @@ import webcolors
 from Hector9000.conf import database as DB
 drink_list = [
     {
-        "name": "Extra Schuss Mate",
-        "color": "#FFC000",
-        "recipe": [("ingr", "mate", 50)]       # a shot into a drink that is there already: not 250 ml
-    }, {
         "name": "Kiew Mule",
         "color": "#80FF20",
         "recipe": [
