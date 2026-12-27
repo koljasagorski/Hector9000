@@ -195,6 +195,11 @@ wenn die Zutat wieder ganz dosiert wurde. Ein klemmendes Ventil sieht genauso au
 
 `Hector9000/event/facts` (retained, alle 2 Minuten) enthält die Zahlen für den Bildschirmschoner: `today`, `today_ml`, `total`, `favorite`.
 
+`Hector9000/event/talks` (retained, jede Minute) enthält die nächsten 30 Talks für den Bildschirmschoner: `event`, `at` (wann der Server den
+Stand zuletzt bestätigt hat) und `talks` (`start` als Unixzeit, `room`, `title`). Der Statistikdienst holt dafür alle 15 Minuten den offiziellen
+Fahrplan der Hauptbühnen (`utils/Schedule.py`) und fragt nur nach Änderungen. Ohne Internet gilt der letzte Stand aus `schedule.json` weiter.
+Weil der Pi keine Batterieuhr hat, bleibt die Liste nach einem Neustart leer, bis ein Server oder NTP die Uhrzeit bestätigt hat.
+
 `Hector9000/get_stats` (Inhalt egal) beantwortet der Statistikdienst auf `Hector9000/get_stats/return` mit den Zahlen für „Statistik“ in den
 Einstellungen am Display: `today`, `today_ml`, `yesterday`, `last_hour`, `since_last_s`, `total`, `total_ml`, `alcoholic`, `best_day`
 (`date`, `count`) und je die ersten fünf aus `drinks` (`name`, `count`) und `ingredients` (`name`, `ml`). Es sind dieselben Zahlen wie auf der Statistikseite.

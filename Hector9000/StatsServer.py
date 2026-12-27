@@ -29,6 +29,7 @@
 #     HECTOR_ENV_FILE         KEY=VALUE file, default /etc/hector9000/hector.env
 #     HECTOR_SHARE_URL        link to a shared Nextcloud folder that gets a live copy of the drink
 #                             statistics, HECTOR_SHARE_PASSWORD if it has one, see utils/StatsShare.py
+#     HECTOR_SCHEDULE_URL     schedule of the congress for the idle screen, "off" = none, see utils/Schedule.py
 #     HECTOR_MATRIX_*         Matrix bot, see utils/Notifier.py and docs/matrix.md. The admin
 #                             dashboard can set these too (stored in $HECTOR_STATE_DIR/notify.json,
 #                             which then wins over the environment)
@@ -63,6 +64,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from Hector9000.utils import Events, HectorSystem, Notifier, NotifySettings, SystemHealth  # noqa: E402
+from Hector9000.utils.Schedule import URL as SCHEDULE_URL, Schedule  # noqa: E402
 from Hector9000.utils.StatsRecorder import STALE_DOSE_S, StatsRecorder  # noqa: E402
 from Hector9000.utils.StatsShare import StatsShare, cell  # noqa: E402
 from Hector9000.utils.StatsStore import StatsStore  # noqa: E402
@@ -793,6 +795,20 @@ def start_share(app, env=None):
     return share
 
 
+def start_schedule(app, env=None):
+    env = os.environ if env is None else env
+    url = env.get("HECTOR_SCHEDULE_URL", "").strip() or SCHEDULE_URL
+    if url.lower() == "off":
+        app.publish(Events.TOPIC_TALKS, "{}", True)      # the broker may still hold some
+        return None
+    if not url.startswith(("https://", "http://")):
+        log("WARNING: no schedule, HECTOR_SCHEDULE_URL must be a web address")
+        return None
+    schedule = Schedule(app.publish, app.state_dir, url, log=log)
+    threading.Thread(target=schedule.run, name="schedule", daemon=True).start()
+    return schedule
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Hector9000 statistics and admin dashboard")
     parser.add_argument("--demo", action="store_true", help="fake data, no MQTT")
@@ -815,6 +831,7 @@ def main(argv=None):
         app.notifier.start()
         app.notifier.notify("info", "Statistik-Dienst gestartet", key="boot", source="stats")
         start_share(app)
+        start_schedule(app)
 
     port = args.port or int(os.environ.get("HECTOR_STATS_PORT", "8080"))
     server = LimitedHTTPServer((os.environ.get("HECTOR_STATS_BIND", "0.0.0.0"), port), Handler)
