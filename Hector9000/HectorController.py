@@ -45,6 +45,10 @@ class HectorController:
     # then belongs to the last drink (see HectorRemote). Nobody orders that fast by hand.
     PAUSE_S = 1.0
     ended = float("-inf")
+    # An empty bottle: the drink waits so long for "go on" (repeating the step, so that the display and
+    # the statistics know that it is alive), then it goes on without the rest of this ingredient.
+    REFILL_S = 150
+    REFILL_TELL_S = 10
     empty = frozenset()     # codes of the bottles from which nothing came, until they are changed
 
     @staticmethod
@@ -315,32 +319,57 @@ class HectorController:
             if self.hector.is_aborted():
                 return "aborted"
 
+            had, changed = 0, False     # ml in the glass from the bottle that ran empty, "go on" was pressed
+
             def progress(ml, seconds):
-                share = min(1.0, max(0.0, ml / ing["ml"])) if ing["ml"] else 1.0
+                share = min(1.0, max(0.0, (had + ml) / ing["ml"])) if ing["ml"] else 1.0
                 self.client.publish(self.get_progressTopic(msg.topic),
                                     round(100.0 * (n - 1 + share) / len(plan), 1))
                 self._flush()
 
-            step("pour", step=n, ing=ing)
-            dosed = self.hector.valve_dose(index=ing["valve"] - 1, amount=ing["ml"], cback=progress)
-            step("poured", step=n, ing=ing, dosed=dosed)
-            if dosed["result"] == "aborted":
-                return "aborted"
-            if dosed["result"] in ("ok", "timeout"):
-                self._set_empty(ing["code"], dosed["result"] == "timeout")
+            while True:
+                rest = dict(ing, ml=ing["ml"] - had)
+                step("pour", step=n, ing=rest, had=had)
+                dosed = self.hector.valve_dose(index=ing["valve"] - 1, amount=rest["ml"], cback=progress)
+                step("poured", step=n, ing=rest, dosed=dosed, had=had)
+                if dosed["result"] == "aborted":
+                    return "aborted"
+                if dosed["result"] in ("ok", "timeout"):
+                    self._set_empty(ing["code"], dosed["result"] == "timeout")
+                if dosed["ok"] and changed:
+                    self._publish_event(Events.TOPIC_REFILLED, Events.refilled_event(ing["code"]))
+                if not dosed["ok"]:
+                    self.report_error("dosing", "%s: %s (%d ml) %s" % (
+                        drink["name"], ing["name"], rest["ml"], RESULT_TEXT[dosed["result"]]))
+                if dosed["result"] != "timeout":
+                    break
+                had = min(ing["ml"] - 1, had + max(0, int(dosed["ml"] or 0)))
+                answer = self._wait_refill(lambda: step("refill", step=n, ing=ing, had=had))
+                if answer == "aborted":
+                    return "aborted"
+                if answer != "go":
+                    break
+                changed = True
             if not dosed["ok"]:
                 failed.append(ing["code"])
-                self.report_error("dosing", "%s: %s (%d ml) %s" % (
-                    drink["name"], ing["name"], ing["ml"], RESULT_TEXT[dosed["result"]]))
                 if dosed["result"] in ("offline", "error"):
                     return "failed"             # the other bottles would fail as well
-            progress(ing["ml"], 0)
+            progress(ing["ml"] - had, 0)
         time.sleep(1)                           # the last drops
         if self.hector.is_aborted():
             return "aborted"
         if failed and len(failed) == len(plan):
             return "failed"
         return "partial" if failed else "ok"
+
+    def _wait_refill(self, tell):
+        """The bottle ran empty: pump and valve are off, the glass stays. "go", "skip", "aborted" or None."""
+        for turn in range(self.REFILL_S // self.REFILL_TELL_S):
+            tell()
+            answer = self.hector.wait_refill(self.REFILL_TELL_S, first=turn == 0)
+            if answer:
+                return answer
+        return None
 
     def _start_maintenance(self, name):
         """An abort is latched in the server, so this begins like a drink: by clearing it."""
@@ -412,6 +441,8 @@ class HectorController:
                 if self._start_maintenance("Trocknen"):
                     for i in range(12):
                         self.hector.dry(i)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.dose_resume:
+                pass        # HectorRemote has it already: this loop would handle it only after the drink
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.pumpValve:
                 pass        # HectorServer takes it itself: this loop would handle it only after a drink
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.openAllValves:

@@ -198,6 +198,13 @@ class HectorSimulator(api.HectorAPI):
             return api.dose_result("arm", 0)
         t0 = t_progress = monotonic()
         first_s, ml = None, 0
+        # tests: HECTOR_SIM_EMPTY=<file>. As long as it exists, every bottle ends after 5 ml.
+        if os.path.exists(os.environ.get("HECTOR_SIM_EMPTY") or "") and amount > 5:
+            if self._aborted.wait(.5 / self.speed):
+                return api.dose_result("aborted", 0, monotonic() - t0)
+            if cback:
+                cback(5, monotonic() - t0)
+            return api.dose_result("timeout", 5, monotonic() - t0, 0.1)
         for ml in range(1, amount + 1):
             if self._aborted.wait(.1 / self.speed):
                 return api.dose_result("aborted", ml - 1, monotonic() - t0, first_s)

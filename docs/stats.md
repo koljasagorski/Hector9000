@@ -194,3 +194,7 @@ Füllstand streicht absichtlich nichts: er hängt an der eingetragenen Flascheng
 wenn die Zutat wieder ganz dosiert wurde. Ein klemmendes Ventil sieht genauso aus wie eine leere Flasche.
 
 `Hector9000/event/facts` (retained, alle 2 Minuten) enthält die Zahlen für den Bildschirmschoner: `today`, `today_ml`, `total`, `favorite`.
+
+**Pause mitten im Getränk:** Läuft eine Flasche leer, sind Pumpe und Ventil zu, das Glas bleibt stehen und der Controller sendet
+`event/step` mit der Phase `refill` (alle 10 s wiederholt). `Hector9000/dose_resume` mit `go` dosiert den Rest dieser Zutat, `skip` lässt
+ihn weg; ohne Antwort geht es nach 150 s ohne ihn weiter. Der Abbruch gilt auch in der Pause.

@@ -31,12 +31,15 @@ class FakeClient:
 
 
 class FakeHector:
-    def __init__(self, results=(), fail_on=None, server=True, abort_after=None):
+    def __init__(self, results=(), fail_on=None, server=True, abort_after=None, answers=()):
         self.results = list(results)
         self.fail_on = fail_on
         self.server = server
         self.abort_after = abort_after    # the button is pressed after so many ingredients
         self.dosed = []
+        self.amounts = []
+        self.answers = list(answers)      # of the people, when a bottle is empty
+        self.waits = []
         self.calls = []
 
     def drink_start(self):
@@ -50,9 +53,14 @@ class FakeHector:
         if self.fail_on == "dose":
             raise RuntimeError("scale exploded")
         self.dosed.append(index)
+        self.amounts.append(amount)
         cback(amount / 2, 1.0)
         result = self.results.pop(0) if self.results else "ok"
         return dose_result(result, amount if result == "ok" else 7, 2.0, 0.8)
+
+    def wait_refill(self, seconds, first=False):
+        self.waits.append(first)
+        return self.answers.pop(0) if self.answers else None
 
     def __getattr__(self, name):          # light_on, arm_out, ping, ...
         def call(*a, **k):
@@ -354,3 +362,43 @@ def test_empty_bottles_survive_a_restart(tmp_path, monkeypatch):
     c._set_empty("gin", True)
     c.db = Database()
     assert c._load_empty() == {"gin"}
+
+
+def phases_of(steps):
+    return [s["phase"] for s in steps]
+
+
+def test_a_changed_bottle_completes_the_drink(controller):
+    hector = FakeHector(results=["timeout"], answers=[None, "go"])
+    steps = order(controller, hector)
+    assert phases_of(steps)[:7] == ["arm_out", "pour", "poured", "refill", "refill", "pour", "poured"]
+    ml = DRINK_DEF["recipe"][0][2]
+    assert hector.amounts[:2] == [ml, ml - 7] and hector.dosed[0] == hector.dosed[1]    # only the rest
+    assert steps[3]["had"] == 7 and steps[3]["ml"] == ml and (steps[5]["ml"], steps[5]["had"]) == (ml - 7, 7)
+    assert hector.waits == [True, False]
+    assert ended(controller, "ok") and controller.empty == frozenset()
+    assert controller.client.events(Events.TOPIC_REFILLED)[0]["code"] == CODES[0]
+    assert len(controller.client.events(Events.TOPIC_ERROR)) == 1
+
+
+def test_the_new_bottle_may_be_empty_too(controller):
+    hector = FakeHector(results=["timeout", "timeout"], answers=["go", "go"])
+    order(controller, hector)
+    ml = DRINK_DEF["recipe"][0][2]
+    assert hector.amounts[:3] == [ml, ml - 7, ml - 14] and ended(controller, "ok")
+
+
+@pytest.mark.parametrize("answers", [["skip"], []])     # [] = nobody comes
+def test_without_a_new_bottle_the_drink_goes_on(controller, answers):
+    hector = FakeHector(results=["timeout"], answers=answers)
+    order(controller, hector)
+    assert len(hector.waits) == (1 if answers else 15)
+    assert len(hector.dosed) == 3 and ended(controller, "partial") and controller.empty == {CODES[0]}
+    assert controller.client.events(Events.TOPIC_REFILLED) == []
+
+
+def test_an_abort_while_the_bottle_is_changed(controller):
+    hector = FakeHector(results=["timeout"], answers=["aborted"])
+    steps = order(controller, hector)
+    assert phases_of(steps)[-4:] == ["refill", "aborted", "arm_in", "end"] and len(hector.dosed) == 1
+    assert ended(controller, "aborted")
