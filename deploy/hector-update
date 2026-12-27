@@ -12,7 +12,8 @@
 # Follows one branch (default master) of the backend and the WebUI repository. A new version is
 # installed only if
 #   - the CI workflow (ci.yml) of exactly this commit is green on GitHub,
-#   - no drink is being made and the hardware server has been quiet for a few minutes,
+#   - no drink is being made and the hardware server has been quiet for a few minutes (--now: nothing
+#     is going on right now),
 #   - nobody is in the maintenance menu and the read-only root (hector-overlay) is off.
 # Local edits in the checkouts are saved as a patch first. Afterwards every service that worked
 # before must work again, otherwise the old version comes back and the new one is not tried again.
@@ -102,16 +103,26 @@ busy() {   # a drink, or cleaning/open valves (those show only in the log of the
     return 1
 }
 
-mqtt_answers() {   # the controller delivers the drink list (what the UI waits for in "Loading Drinks")
+mqtt_answers() {   # mqtt_answers TOPIC: an answer comes on TOPIC/return within 10 seconds
     local out; out="$(mktemp)"
-    timeout 12 mosquitto_sub -h 127.0.0.1 -t Hector9000/get_drinks/return -C 1 -W 10 > "$out" 2>/dev/null &
+    timeout 12 mosquitto_sub -h 127.0.0.1 -t "$1/return" -C 1 -W 10 > "$out" 2>/dev/null &
     local pid=$!
     sleep 1
-    mosquitto_pub -h 127.0.0.1 -t Hector9000/get_drinks -m true 2>/dev/null || true
+    mosquitto_pub -h 127.0.0.1 -t "$1" -m true 2>/dev/null || true
     wait "$pid" || true
     local ok=1; if [ -s "$out" ]; then ok=0; fi
     rm -f "$out"
     return "$ok"
+}
+
+must_wait() {   # the timer waits for 3 quiet minutes, the button only for what is going on right now
+    # Controller and hardware server do one thing after the other: they answer nothing during a drink,
+    # cleaning or pumping. The controller first: what it has ordered is then in the queue of the hardware
+    # server before our question. No answer may also mean broken, then the rule of the timer decides.
+    if [ "$NOW" = 1 ] && [ "$(live_state)" != dosing ] && mqtt_answers Hector9000/get_drinks \
+        && mqtt_answers Hector9000/Hardware/arm_position; then return 1; fi
+    # the full 3 minutes: a pour writes to the log only at its start and end, and live progress not at all
+    busy "-3min"
 }
 
 healthy_units() {   # names of everything that works: active and not restarting
@@ -122,7 +133,7 @@ healthy_units() {   # names of everything that works: active and not restarting
         if systemctl is-active --quiet "$u" && [ "$(restarts "$u")" = "${before[$i]}" ]; then echo "$u"; fi
         i=$((i + 1))
     done
-    if mqtt_answers; then echo drink-list; fi
+    if mqtt_answers Hector9000/get_drinks; then echo drink-list; fi
 }
 
 packages() { sed -n '/^PACKAGES=(/,/)/p' "${PREFIX}/backend/deploy/provision.sh" 2>/dev/null || true; }
@@ -220,7 +231,7 @@ main() {
         # a kiosk that FAILED also ends in the menu - then the update may be the cure
         systemctl is-failed --quiet hector-kiosk || later busy "maintenance menu is open"
     fi
-    if busy "-3min"; then later busy "Hector is busy"; fi
+    if must_wait; then later busy "Hector is busy"; fi
 
     local good packages_old patches args=(--skip-apt)
     good="$(healthy_units)"
@@ -233,8 +244,8 @@ main() {
     KIOSK_STOPPED=1
     tell installing
     systemctl stop hector-kiosk || true
-    # again the full 3 minutes: a pour writes to the log only at its start and end, and live progress not at all
-    if busy "-3min"; then later busy "Hector is busy"; fi
+    # again: somebody may have ordered in the meantime
+    if must_wait; then later busy "Hector is busy"; fi
 
     # ---- install
     local ok=1 missing="" u

@@ -25,7 +25,7 @@ esac''',
        echo "{\\"workflow_runs\\": [{\\"head_sha\\": \\"$sha\\", \\"conclusion\\": \\"$(cat "$FAKE/ci")\\"}]}" ;;
 esac''',
     "journalctl": 'cat "$FAKE/journal"',
-    "mosquitto_sub": 'echo drinks',
+    "mosquitto_sub": 'case "$*" in *"$(cat "$FAKE/silent")"*) ;; *) echo answer ;; esac',     # silent: part of a topic
     "mosquitto_pub": 'case "$*" in *update/state*) echo "$*" >> "$FAKE/told" ;; esac',
 }
 PROVISION = 'PACKAGES=(git)\necho "$*" >> "$FAKE/provision"\n[ ! -e "$HECTOR_PREFIX/backend/bad-provision" ]\n'
@@ -40,7 +40,7 @@ class Pi:
             f = tmp / "bin" / name
             f.write_text("#!/usr/bin/env bash\n" + body + "\n")
             f.chmod(0o755)
-        self.set(live="idle", ci="success", journal="", calls="", provision="", told="")
+        self.set(live="idle", ci="success", journal="", calls="", provision="", told="", silent="nobody")
         self.env = dict(
             os.environ, PATH="%s:%s" % (tmp / "bin", os.environ["PATH"]), FAKE=str(self.fake),
             HECTOR_PREFIX=str(tmp / "opt"), HECTOR_UPDATE_CONF=str(tmp / "update.conf"),
@@ -191,13 +191,30 @@ def test_the_button_installs_at_once_even_if_the_timer_is_switched_off(pi):
 
 @pytest.mark.parametrize("why,state", [
     ({"ci": "failure"}, ["checking", "ci"]), ({"live": "dosing"}, ["checking", "loading", "busy"]),
-    ({"journal": "Server: open valve 3"}, ["checking", "loading", "busy"])])
+    # a drink that the statistics do not know about, and cleaning
+    ({"silent": "get_drinks", "journal": "Server: dose valve 3"}, ["checking", "loading", "busy"]),
+    ({"silent": "arm_position", "journal": "Server: cleaning"}, ["checking", "loading", "busy"])])
 def test_the_button_keeps_the_rules_and_says_why_nothing_happens(pi, why, state):
     old = pi.head("backend")
     pi.push("backend", "file", "new\n")
     pi.set(**why)
     assert pi.run("--now")[0] == 0
     assert pi.head("backend") == old and pi.told() == state
+
+
+def test_the_button_does_not_wait_for_three_quiet_minutes(pi):
+    new = pi.push("backend", "file", "new\n")
+    pi.set(journal="Server: Return Send - Dosing Complete: ok")      # a drink was finished a moment ago
+    assert "trying again later" in pi.run()[1]                       # the timer does wait
+    code, out = pi.run("--now")
+    assert code == 0 and pi.head("backend") == new, out
+    assert pi.told()[-1] == "updated"
+
+
+def test_the_button_repairs_a_controller_that_answers_nothing(pi):
+    new = pi.push("backend", "file", "new\n")
+    pi.set(silent="get_drinks")
+    assert pi.run("--now")[0] == 0 and pi.head("backend") == new
 
 
 def test_the_button_tells_about_the_way_back_and_does_not_try_again(pi):
