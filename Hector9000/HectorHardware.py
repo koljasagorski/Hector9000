@@ -90,6 +90,7 @@ class HectorHardware(api.HectorAPI):
         self.valvePositions = cfg["pca9685"]["valvepositions"]
         self.fingerChannel = cfg["pca9685"]["fingerchannel"]
         self.fingerPositions = cfg["pca9685"]["fingerpositions"]
+        self.fingerWindup = cfg["pca9685"]["fingerwindup"]
         self.lightPin = cfg["pca9685"]["lightpin"]
         self.lightChannel = cfg["pca9685"]["lightpwmchannel"]
         self.lightPositions = cfg["pca9685"]["lightpositions"]
@@ -345,15 +346,19 @@ class HectorHardware(api.HectorAPI):
         self._set_pwm(self.fingerChannel, 0, self.fingerPositions[pos])
 
     def ping(self, num, retract=True, cback=None):
+        # The servo always runs at full speed, there is no ramp. The run-up makes the blow hard: in one go
+        # from the rest position, then from "fingerwindup". The waits are the travel times: shorter, and the
+        # finger turns round before it reaches the bell.
         log("ping")
-        self._set_pwm(self.fingerChannel, 0, self.fingerPositions[1])
+        above, bell = self.fingerPositions[1:3]
         for i in range(num):
-            self._set_pwm(self.fingerChannel, 0, self.fingerPositions[1])
-            sleep(.15)
-            self._set_pwm(self.fingerChannel, 0, self.fingerPositions[2])
-            sleep(.15)
+            if i:
+                self._set_pwm(self.fingerChannel, 0, self.fingerWindup)
+                sleep(.2)
+            self._set_pwm(self.fingerChannel, 0, bell)
+            sleep(.2 if i else .3)
         if retract:
-            self._set_pwm(self.fingerChannel, 0, self.fingerPositions[1])
+            self._set_pwm(self.fingerChannel, 0, above)
         else:
             self._set_pwm(self.fingerChannel, 0, self.fingerPositions[0])
 
