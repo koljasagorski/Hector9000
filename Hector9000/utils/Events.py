@@ -13,6 +13,7 @@
 #     Hector9000/event/bottles     retained: which bottles are empty, which drinks miss something
 #     Hector9000/event/refilled    an empty bottle was changed (code)
 #     Hector9000/event/facts       retained, from the statistics: numbers for the idle screen
+#     Hector9000/event/talks       retained, from the statistics: next talks for the idle screen (utils/Schedule.py)
 #     Hector9000/get_stats         question of the display, answered on get_stats/return (see stats_answer)
 #     Hector9000/event/error       something went wrong (source, message)
 #     Hector9000/event/doom        the Doom easter egg was closed (seconds)
@@ -31,6 +32,7 @@ TOPIC_DOSE_DONE = PREFIX + "event/dose_done"
 TOPIC_BOTTLES = PREFIX + "event/bottles"
 TOPIC_REFILLED = PREFIX + "event/refilled"
 TOPIC_FACTS = PREFIX + "event/facts"
+TOPIC_TALKS = PREFIX + "event/talks"
 TOPIC_GET_STATS = PREFIX + "get_stats"
 TOPIC_ERROR = PREFIX + "event/error"
 TOPIC_DOOM = PREFIX + "event/doom"
