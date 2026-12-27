@@ -155,7 +155,8 @@ auf GitHub neuer ist. Installiert wird nur, wenn
 
 Ablauf: lokale Änderungen als Patch nach `/var/lib/hector-update/local-edits/` sichern, Kiosk stoppen, beide Repos auf den neuen Commit
 setzen, `provision.sh` (apt nur bei geänderter Paketliste, nie Upgrades), Dienste neu starten (**der Arm fährt dabei einmal**).
-Danach muss alles wieder laufen, was vorher lief (Dienste ohne Neustart-Schleife, Getränkeliste per MQTT). Sonst kommt der alte Stand zurück
+Danach muss alles wieder laufen, was vorher lief (Dienste ohne Neustart-Schleife, Getränkeliste per MQTT; mixt gerade
+jemand, wartet die Prüfung bis zum Ende des Getränks). Sonst kommt der alte Stand zurück
 und die Version wird nicht noch einmal versucht. Schlägt schon die Installation fehl (Netz, Platz), gibt es drei Versuche.
 
 ```bash
