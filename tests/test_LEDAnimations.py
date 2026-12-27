@@ -179,6 +179,34 @@ def test_party_after_half_a_minute_until_somebody_touches_the_display():
     assert not e.is_party(500) and all(c == (0, 0, 0) for c in e.frame(500))
 
 
+def test_alarm_once_is_one_red_flash_and_then_everything_is_as_before():
+    red, off = [(255, 0, 0)] * 15, [(0, 0, 0)] * 15
+    for ambient, calm in (("theme", "0"), ("off", "0"), ("off", "1")):
+        e, same = engine(), engine()
+        for x in (e, same):
+            x.handle("Hector9000/LEDStrip/ambient", ambient, 0)
+            x.handle("Hector9000/LEDStrip/calm", calm, 0)
+            x.handle("Hector9000/LEDStrip/activity", "1", 10)
+        e.handle("Hector9000/LEDStrip/alarm", "once", 10)
+        assert all(e.frame(10 + i / 30.0) == red for i in range(24))
+        assert e.frame(10.9) == same.frame(10.9) != red
+        assert e.ambient == ambient and e.calm == (calm == "1")
+    assert e.frame(11) == off
+
+
+def test_alarm_once_never_hides_real_work_and_keeps_the_event():
+    for topic, name in (("LEDStrip/dosedrink", "dosing"), ("cleanMe", "clean"), ("openAllValves", "valves"),
+                        ("system/reboot", "shutdown")):
+        e = engine()
+        e.handle("Hector9000/" + topic, "1", 10)
+        e.handle("Hector9000/LEDStrip/alarm", "once", 11)
+        assert e.event["name"] == name and e.frame(11.1) != [(255, 0, 0)] * 15
+    e = engine()
+    e.handle("Hector9000/LEDStrip/drinkfinish", "", 10)
+    e.handle("Hector9000/LEDStrip/alarm", "once", 11)
+    assert e.frame(11.1) == [(255, 0, 0)] * 15 and e.event["name"] == "finish"
+
+
 def test_calm_mode_never_blinks():
     lively, calm = engine(idle_after=0, party_after=30), engine(idle_after=0, party_after=30)
     calm.handle("Hector9000/LEDStrip/calm", "1", 0)

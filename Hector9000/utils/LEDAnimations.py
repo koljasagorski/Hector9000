@@ -57,6 +57,8 @@ EVENT_SECONDS = {
     "shutdown": 1e9,
 }
 
+FLASH_SECONDS = 0.8    # "LEDStrip/alarm" with "once": somebody taps on the locked display
+
 
 def hex_to_rgb(value):
     value = str(value).strip().lstrip("#")
@@ -240,6 +242,7 @@ class LEDEngine:
         self.ambient = "theme"
         self.last_activity = now
         self.event = None          # dict(name, start, until, ...)
+        self._flash_until = -1.0   # red until then, lies over everything but real work
         self.no_party = False      # this drink was aborted or failed: its "end" is no reason to celebrate
         self._random_until = -1.0
         self._random_fx = "wave"
@@ -320,6 +323,10 @@ class LEDEngine:
                 self.calm = payload.strip().lower() in ("1", "true", "on")
                 self._random_until = self._party_until = -1.0
                 self.activity(now)
+            elif t == "LEDStrip/alarm":
+                if payload.strip() == "once":
+                    self._flash_until = now + FLASH_SECONDS
+                    self.activity(now)
             elif t in ("LEDStrip/deselect", "LEDStrip/standart"):
                 self.clear_event(now)
             elif t == "LEDStrip/standby":
@@ -494,5 +501,9 @@ class LEDEngine:
     def frame(self, now):
         if self.event and now > self.event["until"]:
             self.event = None
-        raw = self._event_frame(now) if self.event else self._ambient_frame(now)
+        if now < self._flash_until and (not self.event or self.event["name"] in ("select", "finish")):
+            # one flash, so also in calm mode and with the strip switched off
+            raw = [(255, 0, 0)] * self.count
+        else:
+            raw = self._event_frame(now) if self.event else self._ambient_frame(now)
         return [scale(c, self.brightness) for c in raw]
