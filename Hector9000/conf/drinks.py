@@ -242,4 +242,5 @@ def set_alcohol(amounts):
             (step[0], step[1], own[step[1]]) if step[0] == "ingr" and step[1] in own
             and valid_alcohol(drink["name"], step[1], own[step[1]]) else step
             for step in drink["recipe"]])
-    available_drinks[:] = [changed(drink) for drink in _recipes]
+    for index, drink in enumerate(_recipes):        # every drink keeps its number
+        available_drinks[index] = changed(drink)
