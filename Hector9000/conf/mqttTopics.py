@@ -6,6 +6,7 @@ class APITopics:
     get_allservos = "get_allservos"
     set_servo = "set_servo"
     get_positions = "get_positions"     # which bottle is on which position (1..12)
+    bottle_refilled = "bottle_refilled"   # code of the ingredient: the empty bottle was changed
     light_on = "light_on"
     light_off = "light_off"
     ring = "ring"

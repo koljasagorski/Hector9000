@@ -137,6 +137,10 @@ class StatsRecorder:
         elif t == "event/error":
             if self._allowed("error", now):
                 self._error(Events.parse(payload), now)
+        elif t == "event/refilled":
+            data = Events.parse(payload)
+            if data and data.get("code") and self._allowed("event", now):
+                self.store.refill_bottle(label(data["code"], 50), self._happened(data, now))
         elif t == "event/doom":
             data = Events.parse(payload)
             if data and self._allowed("event", now):

@@ -311,3 +311,46 @@ def test_retained_set_time_is_ignored_silently(controller):
     msg.retain = True
     controller.on_message(None, None, msg)
     assert runner.calls == [] and controller.client.events(Events.TOPIC_ERROR) == []
+
+
+def bottles(controller):
+    return controller.client.events(Events.TOPIC_BOTTLES)
+
+
+def test_a_bottle_that_gives_nothing_is_empty_until_it_is_changed(controller):
+    order(controller, FakeHector(results=["ok", "timeout"]))
+    code = CODES[1]
+    said = bottles(controller)
+    assert len(said) == 1 and said[0]["empty"] == [code]
+    assert said[0]["drinks"][str(NUMBER)] == [drinks.ingredients[code][0]]
+    without = [i for i, d in enumerate(drinks.available_drinks, 1) if code not in [s[1] for s in d["recipe"]]]
+    assert without and not {str(i) for i in without} & set(said[0]["drinks"])
+    assert [retain for t, _, retain in controller.client.sent if t == Events.TOPIC_BOTTLES] == [True]
+
+    controller.on_message(None, None, Msg("Hector9000/bottle_refilled", b"nonsense"))
+    assert len(bottles(controller)) == 1 and controller.empty == {code}
+    controller.on_message(None, None, Msg("Hector9000/bottle_refilled", code.encode()))
+    assert bottles(controller)[-1] == {"empty": [], "drinks": {}}
+    assert controller.client.events(Events.TOPIC_REFILLED)[0]["code"] == code
+
+
+def test_an_ingredient_that_comes_again_is_not_empty(controller):
+    controller.empty = frozenset(CODES[:1])
+    order(controller, FakeHector())
+    assert controller.empty == frozenset() and bottles(controller)[-1]["empty"] == []
+
+
+def test_an_abort_says_nothing_about_the_bottle(controller):
+    order(controller, FakeHector(results=["aborted"]))
+    assert bottles(controller) == []
+
+
+def test_empty_bottles_survive_a_restart(tmp_path, monkeypatch):
+    from Hector9000.conf.database import Database
+    monkeypatch.chdir(tmp_path)
+    c = HC.HectorController.__new__(HC.HectorController)
+    c.db, c.client = Database(), FakeClient()
+    assert c._load_empty() == frozenset()
+    c._set_empty("gin", True)
+    c.db = Database()
+    assert c._load_empty() == {"gin"}

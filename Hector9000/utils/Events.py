@@ -10,6 +10,9 @@
 #     Hector9000/event/dose        a drink starts (id, name, ingredients in ml)
 #     Hector9000/event/step        what is being done right now (see step_event)
 #     Hector9000/event/dose_done   a drink ended (ok / partial / failed / aborted)
+#     Hector9000/event/bottles     retained: which bottles are empty, which drinks miss something
+#     Hector9000/event/refilled    an empty bottle was changed (code)
+#     Hector9000/event/facts       retained, from the statistics: numbers for the idle screen
 #     Hector9000/event/error       something went wrong (source, message)
 #     Hector9000/event/doom        the Doom easter egg was closed (seconds)
 #     Hector9000/status/<service>  retained "online" / "offline" (last will)
@@ -24,6 +27,9 @@ PREFIX = "Hector9000/"
 TOPIC_DOSE = PREFIX + "event/dose"
 TOPIC_STEP = PREFIX + "event/step"
 TOPIC_DOSE_DONE = PREFIX + "event/dose_done"
+TOPIC_BOTTLES = PREFIX + "event/bottles"
+TOPIC_REFILLED = PREFIX + "event/refilled"
+TOPIC_FACTS = PREFIX + "event/facts"
 TOPIC_ERROR = PREFIX + "event/error"
 TOPIC_DOOM = PREFIX + "event/doom"
 TOPIC_STATUS = PREFIX + "status/"
@@ -86,6 +92,24 @@ def dose_finished(drink_id, status, duration_s, failed=None, now=None):
         "failed": [_text(f, 50) for f in (failed or [])],
         "ts": time.time() if now is None else now,
     })
+
+
+def bottles_event(empty, missing):
+    """empty: codes, missing: drink id -> names of its empty ingredients (only drinks that miss one)."""
+    return json.dumps({"empty": sorted(empty), "drinks": {str(i): names for i, names in missing.items()}},
+                      ensure_ascii=False, separators=(",", ":"))
+
+
+def refilled_event(code, now=None):
+    return json.dumps({"code": _text(code, 50), "ts": time.time() if now is None else now})
+
+
+def facts_event(stats):
+    """What the idle screen tells, from StatsStore.public_stats()."""
+    top = stats["records"]["most_popular"]
+    return json.dumps({"today": stats["recent"]["today"], "today_ml": round(stats["recent"]["today_ml"]),
+                       "total": stats["totals"]["served"], "favorite": top and top["name"]},
+                      ensure_ascii=False, separators=(",", ":"))
 
 
 def error_event(source, message, level="error", now=None):
