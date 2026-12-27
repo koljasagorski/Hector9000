@@ -114,6 +114,8 @@ def test_the_updater_is_installed_and_its_timer_is_enabled():
     assert '"${DEPLOY}"/systemd/*.timer' in prov
     enable = re.search(r"systemctl enable hector\.target(.*?)\n    if", prov, re.S).group(1)
     assert "hector-update.timer" in enable
+    timer = read("systemd", "hector-update.timer")
+    assert setting(timer, "OnUnitInactiveSec") == ["1min"] and setting(timer, "AccuracySec") == ["5s"]
     assert setting(unit("update"), "ExecStart") == ["/usr/local/sbin/hector-update"]
     # hector.target is restarted by the updater: PartOf= would kill the updater in the middle
     assert not setting(unit("update"), "PartOf")

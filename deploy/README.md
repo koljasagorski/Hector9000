@@ -30,7 +30,7 @@ Es gibt zwei Wege zum gleichen Ergebnis:
 | `hector-maint` (Textmenü auf tty1, wenn der Kiosk gestoppt ist) | `hector-maint.service` | `hector` |
 | `hector-firstboot` (nur im Image: Datenpartition vergrößern, Ordner anlegen, Imager-Einstellungen anwenden) | `hector-firstboot.service` | `root` (einmalig) |
 | `hector-overlay` (Schreibschutz der Systempartition an/aus) | `/usr/local/sbin/hector-overlay` | `root` (per sudo vom Wartungsmenü) |
-| `hector-update` (Auto-Update von GitHub, alle 15 Minuten) | `hector-update.timer`, `/usr/local/sbin/hector-update` | `root` |
+| `hector-update` (Auto-Update von GitHub, prüft jede Minute) | `hector-update.timer`, `/usr/local/sbin/hector-update` | `root` |
 | Ziel, das alles bündelt | `hector.target` | |
 
 Pfade: Backend `/opt/hector9000/backend`, WebUI `/opt/hector9000/webui` (beide sind
@@ -146,12 +146,18 @@ Nach Änderungen: `sudo systemctl restart hector-stats`. Die Datei kann nur `roo
 
 ### Auto-Update
 
-`hector-update.timer` schaut 4 Minuten nach dem Start und dann alle 15 Minuten nach, ob der Branch `master` von Backend oder WebUI
+`hector-update.timer` schaut 4 Minuten nach dem Start und dann jede Minute nach, ob der Branch `master` von Backend oder WebUI
 auf GitHub neuer ist. Installiert wird nur, wenn
 
 - die CI (`ci.yml`) **genau dieses Commits** in beiden Repos grün ist,
-- kein Getränk läuft und der Hardware-Server seit 3 Minuten nichts getan hat (Reinigen, offene Ventile),
+- kein Getränk läuft und das Display eine kurze Pause meldet: 30 Sekunden keine Berührung, niemand mitten in der Auswahl, letztes
+  Getränk samt Spenden-QR und Dank seit 10 Sekunden vorbei. Mit dieser Antwort sperrt sich das Display bis zum Ergebnis selbst.
+  Antwortet kein Display (oder ein altes), muss der Hardware-Server 3 Minuten nichts getan haben,
+- das letzte Update mindestens 10 Minuten her ist (mehrere Merges kurz nacheinander: ein Neustart statt vieler),
 - das Wartungsmenü nicht offen und der Schreibschutz (`hector-overlay`) aus ist.
+
+Die Minutenprüfung ist ein `git ls-remote` und zählt nicht zum Limit der GitHub-API (60 Abfragen pro Stunde und IP ohne Anmeldung). Die
+CI wird nur bei einem neuen Commit abgefragt: grün einmal, sonst alle 2 Minuten, nach 10 Versuchen alle 10 Minuten.
 
 Ablauf: lokale Änderungen als Patch nach `/var/lib/hector-update/local-edits/` sichern, Kiosk stoppen, beide Repos auf den neuen Commit
 setzen, `provision.sh` (apt nur bei geänderter Paketliste, nie Upgrades), Dienste neu starten (**der Arm fährt dabei einmal**).
@@ -171,11 +177,11 @@ journalctl -u hector-update-now         # Protokoll der Läufe über den Knopf a
 
 Am Display geht es ohne Shell: Einstellungen, „Update einspielen“, zweimal tippen. Der Controller startet dann
 `hector-update-now.service`; mehr als genau diesen Befehl erlaubt sudoers nicht, und vom Display kommt keine Angabe mit. Es gelten
-dieselben Bedingungen wie oben (grüne CI, Rückweg), mit zwei Ausnahmen: `AUTO_UPDATE=0` zählt nicht, und statt 3 Minuten Ruhe reicht es,
+dieselben Bedingungen wie oben (grüne CI, Rückweg), mit zwei Ausnahmen: `AUTO_UPDATE=0` und die 10 Minuten Abstand zählen nicht, und statt auf eine Pause zu warten reicht es,
 dass gerade nichts läuft. Das gilt, wenn Controller und Hardware-Server auf eine Frage per MQTT antworten, denn bei Getränk, Reinigen
 und Pumpen tun sie das nicht. Kommt keine Antwort, gilt wieder die 3-Minuten-Regel. Wie es läuft, meldet
 `hector-update --now` auf `Hector9000/system/update/state` (retained): `checking`, `loading`, `installing`, am Ende `updated`, `current`,
-`busy`, `ci`, `offline`, `rejected`, `readonly`, `space`, `running` oder `failed`.
+`busy`, `ci`, `offline`, `rejected`, `readonly`, `space`, `running` oder `failed`. Der Timer meldet dort nur, solange er das Display gesperrt hat (mit `"auto": true`).
 
 Einstellungen (alle optional) in `/etc/hector9000/update.conf`: `AUTO_UPDATE=0` (aus), `BRANCH=master`, `REQUIRE_CI=1`.
 

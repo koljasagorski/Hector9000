@@ -17,11 +17,11 @@ FAKES = {
 case "$1" in
     is-active) [ "$3" != hector-maint ] && [ ! -e "$HECTOR_PREFIX/webui/broken-$3" ] ;;
     is-failed) false ;;
-    show) echo 0 ;;
+    show) case "$*" in *ActiveState*) cat "$FAKE/button" ;; *) echo 0 ;; esac ;;
 esac''',
     "curl": '''case "$*" in
     *api/stats*) echo "{\\"live\\": {\\"state\\": \\"$(cat "$FAKE/live")\\"}}" ;;
-    *) url="${@: -1}"; sha="${url##*head_sha=}"; sha="${sha%%&*}"
+    *) echo x >> "$FAKE/asked"; url="${@: -1}"; sha="${url##*head_sha=}"; sha="${sha%%&*}"
        echo "{\\"workflow_runs\\": [{\\"head_sha\\": \\"$sha\\", \\"conclusion\\": \\"$(cat "$FAKE/ci")\\"}]}" ;;
 esac''',
     "journalctl": 'cat "$FAKE/journal"',
@@ -29,7 +29,11 @@ esac''',
     "mosquitto_sub": '''if grep -q "restart hector.target" "$FAKE/calls" && [ -s "$FAKE/drink" ]; then
     sed -i 1d "$FAKE/drink"; [ -s "$FAKE/drink" ] || echo idle > "$FAKE/live"; exit 0
 fi
-case "$*" in *"$(cat "$FAKE/silent")"*) ;; *) echo answer ;; esac''',     # silent: part of a topic
+case "$*" in
+    *update/pause*) head -1 "$FAKE/display"; [ "$(wc -l < "$FAKE/display")" -lt 2 ] || sed -i 1d "$FAKE/display" ;;
+    *"$(cat "$FAKE/silent")"*) ;;
+    *) echo answer ;;
+esac''',     # silent: part of a topic
     "mosquitto_pub": 'case "$*" in *update/state*) echo "$*" >> "$FAKE/told" ;; esac',
 }
 PROVISION = 'PACKAGES=(git)\necho "$*" >> "$FAKE/provision"\n[ ! -e "$HECTOR_PREFIX/backend/bad-provision" ]\n'
@@ -44,12 +48,14 @@ class Pi:
             f = tmp / "bin" / name
             f.write_text("#!/usr/bin/env bash\n" + body + "\n")
             f.chmod(0o755)
-        self.set(live="idle", ci="success", journal="", calls="", provision="", told="", silent="nobody", drink="")
+        self.set(live="idle", ci="success", journal="", calls="", provision="", told="", silent="nobody", drink="",
+                 display="", button="inactive", asked="")      # display: its answers, one after the other; empty: an old one
         self.env = dict(
             os.environ, PATH="%s:%s" % (tmp / "bin", os.environ["PATH"]), FAKE=str(self.fake),
             HECTOR_PREFIX=str(tmp / "opt"), HECTOR_UPDATE_CONF=str(tmp / "update.conf"),
             HECTOR_UPDATE_STATE=str(self.state), HECTOR_UPDATE_LOCK=str(tmp / "lock"),
             HECTOR_UPDATE_SETTLE="0", HECTOR_UPDATE_SAMPLE="0", HECTOR_UPDATE_MIN_FREE_MB="1",
+            HECTOR_UPDATE_PAUSE_WAIT="0", HECTOR_UPDATE_GAP="0", HECTOR_UPDATE_LOCK_WAIT="1",
             GIT_CONFIG_GLOBAL=str(tmp / "gitconfig"), GIT_CONFIG_NOSYSTEM="1")
         (tmp / "gitconfig").write_text(
             '[user]\nname=t\nemail=t@example.org\n[url "%s/"]\ninsteadOf=https://github.com/\n' % (tmp / "hub"))
@@ -187,7 +193,7 @@ def test_the_button_installs_at_once_even_if_the_timer_is_switched_off(pi):
     (pi.tmp / "update.conf").write_text("AUTO_UPDATE=0\n")
     code, out = pi.run("--now")
     assert code == 0 and pi.head("backend") == new, out
-    assert pi.told() == ["checking", "loading", "installing", "updated"] and pi.kiosk_is_back()
+    assert pi.told() == ["checking", "loading", "installing", "installing", "updated"] and pi.kiosk_is_back()
     pi.set(told="")
     pi.run("--now")
     assert pi.told() == ["checking", "current"]
@@ -261,14 +267,75 @@ def test_the_display_hears_about_no_network_a_running_update_and_a_crash(pi):
     with open(str(pi.tmp / "lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         pi.run("--now")
-    assert pi.told() == ["running"]
+    assert pi.told() == ["checking", "running"]
     pi.set(told="")
     shutil.move(str(pi.tmp / "opt" / "backend"), str(pi.tmp / "nobackend"))
     assert pi.run("--now")[0] != 0
     assert pi.told() == ["checking", "failed"]
 
 
-def test_the_timer_tells_the_display_nothing(pi):
+def test_the_timer_tells_a_display_that_does_not_answer_nothing(pi):
     pi.push("backend", "file", "new\n")
     assert pi.run()[0] == 0
     assert pi.told() == []
+
+
+def test_the_timer_uses_a_pause_and_the_display_stays_locked_until_the_result(pi):
+    new = pi.push("backend", "file", "new\n")
+    # a drink was finished a moment ago: without the display that would mean three minutes
+    pi.set(display="busy\nfree\n", journal="Server: Return Send - Dosing Complete: ok")
+    pi.env["HECTOR_UPDATE_PAUSE_WAIT"] = "20"
+    code, out = pi.run()
+    assert code == 0 and pi.head("backend") == new, out
+    assert pi.told() == ["installing"] * 3 + ["updated"]
+    assert (pi.fake / "told").read_text().count('"auto": true') == 4
+
+
+@pytest.mark.parametrize("why,told", [
+    ({"display": "busy\n"}, []), ({"display": "busy\n", "button": "activating"}, []),
+    ({"display": "free\n", "live": "dosing"}, ["installing", "busy"])])
+def test_the_timer_leaves_guests_alone_and_unlocks_the_display(pi, why, told):
+    old = pi.head("backend")
+    pi.push("backend", "file", "new\n")
+    pi.set(**why)
+    code, out = pi.run()
+    assert code == 0 and "trying again later" in out
+    assert pi.head("backend") == old and pi.told() == told
+
+
+def test_the_timer_unlocks_the_display_after_the_way_back(pi):
+    pi.push("webui", "broken-hector-server", "")
+    pi.set(display="free\n")
+    assert pi.run()[0] == 1
+    assert pi.told()[-1] == "failed" and pi.kiosk_is_back()
+
+
+def test_the_timer_asks_the_api_rarely_and_the_button_always(pi):
+    new = pi.push("backend", "file", "new\n")
+    asked = lambda: len((pi.fake / "asked").read_text().splitlines())
+    pi.set(ci="failure")
+    for _ in range(3):
+        assert "trying again later" in pi.run()[1]
+    assert asked() == 1
+    pi.run("--now")
+    assert asked() == 2
+    version, count, at = (pi.state / "ci-wait").read_text().split("|")
+    (pi.state / "ci-wait").write_text("%s|%s|%d" % (version, count, int(at) - 200))
+    pi.set(ci="success", display="busy\n")
+    for _ in range(2):                                # green, but somebody is at the display
+        assert "somebody is at the display" in pi.run()[1]
+    assert asked() == 4                               # both repositories, once
+    pi.set(display="free\n")
+    assert pi.run()[0] == 0 and pi.head("backend") == new and asked() == 4
+
+
+def test_the_timer_does_not_restart_hector_for_every_single_merge(pi):
+    pi.env["HECTOR_UPDATE_GAP"] = "600"
+    first = pi.push("backend", "file", "new\n")
+    assert pi.run()[0] == 0 and pi.head("backend") == first
+    second = pi.push("backend", "file", "newer\n")
+    assert "last update was only" in pi.run()[1] and pi.head("backend") == first
+    os.utime(str(pi.state / "deployed"), (1, 1))
+    assert pi.run()[0] == 0 and pi.head("backend") == second
+    third = pi.push("backend", "file", "newest\n")
+    assert pi.run("--now")[0] == 0 and pi.head("backend") == third       # the button does not care
