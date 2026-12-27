@@ -888,6 +888,73 @@ def test_a_valve_closes_by_itself_and_the_next_one_works(rig, server, monkeypatc
     assert pump_states(server) == [(1, "on", None), (1, "off", "ok"), (12, "on", None), (12, "off", "ok")]
 
 
+def watch_arm(rig, server, monkeypatch, reaches=True):
+    """The arm starts inside. Every move notes whether liquid could flow meanwhile."""
+    rig.arm_out, moves = False, []
+    monkeypatch.setattr(server, "PUMP_DRIP_S", 0)
+
+    def move(name, out):
+        moves.append((name, rig.dry))
+        rig.arm_out = out
+    monkeypatch.setattr(server.hector, "arm_out", lambda: move("out", reaches))
+    monkeypatch.setattr(server.hector, "arm_in", lambda: move("in", False))
+    return moves
+
+
+def test_the_arm_is_out_while_a_valve_is_pumped(rig, server, monkeypatch):
+    monkeypatch.setattr(server, "PUMP_S", 0.05)
+    moves, arm = watch_arm(rig, server, monkeypatch), []
+    rig.before_write = lambda channel, opening: arm.append(rig.arm_out)
+    server.on_live_message(server.live, None, Msg("pumpValve", b"4"))
+    forward(server)
+    assert arm == [True, True] and moves == [("out", True), ("in", True)]
+    assert pump_states(server) == [(4, "on", None), (4, "off", "ok")]
+
+
+def test_the_arm_goes_back_after_a_stop(rig, server, monkeypatch):
+    moves = watch_arm(rig, server, monkeypatch)
+    server.on_live_message(server.live, None, Msg("pumpValve", b"4"))
+    thread = threading.Thread(target=forward, args=(server,), daemon=True)
+    thread.start()
+    wait_for(lambda: rig.open)
+    server.on_live_message(server.live, None, Msg("abort", b"1"))
+    thread.join(2)
+    assert moves == [("out", True), ("in", True)] and pump_states(server)[-1] == (4, "off", "aborted")
+
+
+def test_a_stop_while_the_arm_moves_pumps_nothing(rig, server, monkeypatch):
+    moves = watch_arm(rig, server, monkeypatch)
+    arm_out = server.hector.arm_out
+
+    def stopped_on_the_way():
+        server.on_live_message(server.live, None, Msg("abort", b"1"))
+        arm_out()
+    monkeypatch.setattr(server.hector, "arm_out", stopped_on_the_way)
+    server.on_live_message(server.live, None, Msg("pumpValve", b"4"))
+    forward(server)
+    assert not any(on for _, _, on in rig.changes) and pump_states(server)[-1] == (4, "off", "aborted")
+    assert moves == [("out", True), ("in", True)]
+
+
+def test_nothing_is_pumped_when_the_arm_does_not_arrive(rig, server, monkeypatch):
+    moves = watch_arm(rig, server, monkeypatch, reaches=False)
+    server.on_live_message(server.live, None, Msg("pumpValve", b"4"))
+    forward(server)
+    assert not rig.changes and pump_states(server) == [(4, "off", "error")]
+    assert moves == [("out", True), ("in", True)]
+
+
+def test_the_arm_goes_back_after_an_error(rig, server, monkeypatch):
+    moves = watch_arm(rig, server, monkeypatch)
+
+    def broken(index, pump=True):
+        raise OSError("i2c")
+    monkeypatch.setattr(server.hector, "pour_start", broken)
+    server.on_live_message(server.live, None, Msg("pumpValve", b"4"))
+    forward(server)
+    assert moves == [("out", True), ("in", True)] and pump_states(server)[-1] == (4, "off", "error")
+
+
 def test_an_order_that_had_to_wait_does_not_start_by_surprise(rig, server, monkeypatch):
     monkeypatch.setattr(server, "PUMP_LATE_S", 0.02)
     server.on_live_message(server.live, None, Msg("pumpValve", b"4"))

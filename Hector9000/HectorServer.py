@@ -283,6 +283,7 @@ def clean(pump):
 
 
 PUMP_S = 30             # maintenance: one valve runs at most this long, if nobody stops it
+PUMP_DRIP_S = 1         # the last drops still fall into the glass, then the arm goes back
 PUMP_LATE_S = 3         # an order that had to wait longer (drink, cleaning) must not start by surprise
 last_abort = 0.0        # time.monotonic(), the same clock in every process of this machine
 
@@ -314,7 +315,7 @@ def pump_valve(index, ordered):
 
 
 def do_pump_valve(payload):
-    """Maintenance: opens one valve and pumps until the abort, at most PUMP_S."""
+    """Maintenance: arm out over the glass, then opens one valve and pumps until the abort, at most PUMP_S."""
     valve, ordered = payload.split(",")
 
     def tell(state, **more):
@@ -324,14 +325,27 @@ def do_pump_valve(payload):
         log("skipped valve %s: ordered too long ago" % valve)
         tell("off", result="busy")
         return
-    tell("on", s=PUMP_S)
+    if float(ordered) <= last_abort:
+        log("skipped valve %s: stopped already" % valve)
+        tell("off", result="aborted")
+        return
     result = "error"
     try:
-        result = "ok" if pump_valve(int(valve), float(ordered)) else "aborted"
+        do_arm_out()
+        if hector.arm_isInOutPos():
+            tell("on", s=PUMP_S)        # only now: the display counts down from here
+            result = "ok" if pump_valve(int(valve), float(ordered)) else "aborted"
+        else:
+            error("valve %s not pumped: the arm is not in OUT position" % valve)
     except Exception:
         error(traceback.format_exc())
-    tell("off", result=result)
-    restart_if_a_valve_is_stuck()
+    tell("off", result=result)          # nothing flows any more, the display need not wait for the arm
+    restart_if_a_valve_is_stuck()       # the arm stays over the glass, the new process takes it back
+    try:
+        time.sleep(PUMP_DRIP_S)
+        do_arm_in()
+    except Exception:
+        error(traceback.format_exc())
 
 
 def do_maintenance(job, payload):
