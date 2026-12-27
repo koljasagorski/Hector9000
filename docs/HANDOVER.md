@@ -215,9 +215,10 @@ sie wieder in `Servos` stehen und `hector-controller` neu gestartet ist.
 ### Wartung: ein Auslass von Hand (`pumpValve`)
 
 Einstellungen → „Flaschen & Wartung" → „Pumpen" neben der Position. Die Oberfläche sendet `Hector9000/pumpValve` mit 1..12 (nie retained), `HectorServer`
-nimmt das selbst an (nicht der Controller), schließt alle anderen Ventile, öffnet dieses und pumpt bis `Hector9000/abort`, höchstens `PUMP_S` = 30 s.
+nimmt das selbst an (nicht der Controller), fährt den Arm nach vorn, schließt alle anderen Ventile, öffnet dieses und pumpt bis `Hector9000/abort`, höchstens `PUMP_S` = 30 s.
 `pumpValve/return` meldet `on` und `off` (`ok`, `aborted`, `busy`, `error`). Ein Auftrag, der länger als 3 s warten musste, wird verworfen.
-Die Waage wird nicht gebraucht, der Arm bleibt, wo er ist. Verlassen der Ansicht stoppt ebenfalls.
+`on` kommt erst, wenn der Arm vorn ist; meldet der Sensor das nicht, wird nicht gepumpt (`error`). Nach `off` tropft es noch `PUMP_DRIP_S` = 1 s ab,
+dann fährt der Arm zurück, auch nach Stopp oder Fehler. Die Waage wird nicht gebraucht. Verlassen der Ansicht stoppt ebenfalls.
 
 ## 5. Regeln und Entscheidungen
 
