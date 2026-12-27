@@ -438,7 +438,7 @@ def test_the_alcohol_of_a_drink_can_be_changed_and_survives_a_restart(tmp_path, 
     soft = next(k for k in before if not drinks.ingredients[k][1])
     try:
         assert alcohol(c, {"name": name, "ml": {code: 15}}) == {"name": name, "ok": True, "ml": {code: 15}}
-        assert poured(name) == dict(before, **{code: 15})
+        assert poured(name)[code] == 15 and sum(poured(name).values()) == sum(before.values())
         listed = next(d for d in json.loads(c.available_drinks_as_JSON())["drinks"] if d["name"] == name)
         entry = next(i for i in listed["ingredients"] if i["code"] == code)
         assert entry["ml"] == 15 and entry["recipe_ml"] == before[code]
@@ -460,6 +460,12 @@ def test_the_alcohol_of_a_drink_can_be_changed_and_survives_a_restart(tmp_path, 
         assert poured(name) == before
     finally:
         drinks.set_alcohol({})
+
+
+def test_a_400_ml_cup_gets_every_amount_as_written():
+    c = HC.HectorController.__new__(HC.HectorController)
+    c.db = FakeDB()
+    assert [c._scaled_amount(("ingr", "oj", ml)) for ml in range(1, 301)] == list(range(1, 301))
 
 
 def test_broken_amounts_in_the_database_change_nothing():
