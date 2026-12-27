@@ -27,6 +27,7 @@ class APITopics:
     reboot = "system/reboot"
     update = "system/update"            # install a new version now, if there is one; any payload
     update_state = "system/update/state"    # how it goes, retained, sent by deploy/hector-update to the display
+    update_pause = "system/update/pause"    # hector-update asks the display for a pause; "free" on /return locks it
     kioskExit = "system/kioskExit"
     setTime = "system/setTime"          # payload: epoch seconds (admin dashboard "set clock")
 

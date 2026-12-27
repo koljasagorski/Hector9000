@@ -12,8 +12,9 @@
 # Follows one branch (default master) of the backend and the WebUI repository. A new version is
 # installed only if
 #   - the CI workflow (ci.yml) of exactly this commit is green on GitHub,
-#   - no drink is being made and the hardware server has been quiet for a few minutes (--now: nothing
-#     is going on right now),
+#   - no drink is being made and nobody is at the display: it is asked, and locks itself when it says yes
+#     (Hector9000WebUI/js/update.js). No answer from it: the hardware server must have been quiet for a few
+#     minutes. The button (--now) only waits for what is going on right now,
 #   - nobody is in the maintenance menu and the read-only root (hector-overlay) is off.
 # Local edits in the checkouts are saved as a patch first. Afterwards every service that worked
 # before must work again, otherwise the old version comes back and the new one is not tried again.
@@ -34,6 +35,9 @@ STATS_URL="${HECTOR_STATS_URL:-http://127.0.0.1:8080/api/stats}"
 SETTLE="${HECTOR_UPDATE_SETTLE:-45}"      # seconds the services get to come up (the arm homes first)
 SAMPLE="${HECTOR_UPDATE_SAMPLE:-15}"      # a crash loop restarts every 3-5 s: must show in this time
 MIN_FREE_MB="${HECTOR_UPDATE_MIN_FREE_MB:-300}"
+PAUSE_WAIT="${HECTOR_UPDATE_PAUSE_WAIT:-50}"   # seconds one timer run waits for a pause, the next one goes on
+GAP="${HECTOR_UPDATE_GAP:-600}"           # several versions in a row: the timer installs one in this time
+LOCK_WAIT="${HECTOR_UPDATE_LOCK_WAIT:-150}"    # seconds the button waits for a timer run that only looks
 MAX_TRIES=3                               # failed installations (network, disk) per version
 REPOS=(backend webui)
 UNITS=(mosquitto hector-server hector-controller hector-led hector-stats hector-kiosk)
@@ -44,15 +48,18 @@ log()  { echo "[hector-update] $*"; }
 warn() { echo "[hector-update] WARNING: $*" >&2; }
 later() { tell "$1"; shift; log "$* - trying again later"; exit 0; }   # later STATE TEXT
 
-# --now: the display shows this (Hector9000WebUI/js/update.js). Retained, because the display itself is
+# The display shows this (Hector9000WebUI/js/update.js): all of it after the button, and what the timer does
+# only from the moment the display is locked for it (HELD, "auto" in the message). Retained, because the display itself is
 # restarted by an update and has to learn afterwards how it went; "at" tells it how old the message is.
 NOW=0
+HELD=0
 TOLD=""
 tell() {   # checking, loading, installing, or how it ended
-    [ "$NOW" = 1 ] || return 0
+    [ "$NOW" = 1 ] || [ "$HELD" = 1 ] || return 0
+    local auto=""; if [ "$NOW" = 0 ]; then auto=', "auto": true'; fi
     TOLD="$1"
     timeout 5 mosquitto_pub -h 127.0.0.1 -t Hector9000/system/update/state -r -q 1 \
-        -m "{\"state\": \"$1\", \"at\": $(date +%s)}" 2>/dev/null || true
+        -m "{\"state\": \"$1\", \"at\": $(date +%s)${auto}}" 2>/dev/null || true
 }
 
 KIOSK_STOPPED=0
@@ -85,6 +92,33 @@ runs = [r for r in json.load(sys.stdin).get("workflow_runs", []) if r.get("head_
 sys.exit(0 if runs and runs[0].get("conclusion") == "success" else 1)' "$2" 2>/dev/null
 }
 
+# The API answers only 60 questions an hour for everybody behind the same address, and the timer comes every
+# minute: a green commit is not asked for again, and one that is not green (yet) only every 2, later 10 minutes.
+ci_known_green() {   # ci_known_green REPO SHA
+    if grep -qxs -- "$2" "${STATE}/ci-green"; then return 0; fi
+    ci_green "$1" "$2" || return 1
+    echo "$2" >> "${STATE}/ci-green"
+    tail -n 10 "${STATE}/ci-green" > "${STATE}/ci-green.new" && mv -f "${STATE}/ci-green.new" "${STATE}/ci-green"
+}
+
+ci_asked() {   # ci_asked VERSION: how often it was not green, and seconds since then ("0 0": never asked)
+    local v n at
+    IFS='|' read -r v n at 2>/dev/null < "${STATE}/ci-wait" || true
+    if [ "${v:-}" = "$1" ]; then echo "$n $(($(date +%s) - at))"; else echo "0 0"; fi
+}
+
+ci_too_soon() {
+    local n age pause=110; read -r n age <<< "$(ci_asked "$1")"
+    if [ "$n" -ge 10 ]; then pause=590; fi
+    [ "$n" -gt 0 ] && [ "$age" -ge 0 ] && [ "$age" -lt "$pause" ]
+}
+
+ci_not_green() {   # ci_not_green VERSION TEXT
+    local n; read -r n _ <<< "$(ci_asked "$1")"
+    echo "$1|$((n + 1))|$(date +%s)" > "${STATE}/ci-wait"
+    later ci "$2"
+}
+
 live_state() {
     curl -fsS -m 5 "$STATS_URL" 2>/dev/null \
         | python3 -c 'import json,sys; print(json.load(sys.stdin)["live"]["state"])' 2>/dev/null || echo unknown
@@ -96,33 +130,49 @@ busy() {   # a drink, or cleaning/open valves (those show only in the log of the
     [ "$(live_state)" != dosing ] || return 0
     # a server that keeps crashing also writes a log; that must not block the update that repairs it
     if systemctl is-active --quiet hector-server && [ "$(restarts hector-server)" = 0 ]; then
-        # the bell also rings when nobody is there (LED party), that is no reason to wait
+        # the bell also rings when nobody is there (LED party), and arm_position is our own question
         [ -z "$(journalctl -u hector-server --since "$1" -o cat --no-pager -q 2>/dev/null \
-            | grep -vE '^Server: (on_message: Hector9000/Hardware/ping,|ping )')" ] || return 0
+            | grep -vE '^Server: (on_message: Hector9000/Hardware/(ping|arm_position(/return)?),|ping )')" ] || return 0
     fi
     return 1
 }
 
-mqtt_answers() {   # mqtt_answers TOPIC: an answer comes on TOPIC/return within 10 seconds
-    local out; out="$(mktemp)"
-    timeout 12 mosquitto_sub -h 127.0.0.1 -t "$1/return" -C 1 -W 10 > "$out" 2>/dev/null &
+mqtt_ask() {   # mqtt_ask TOPIC [SECONDS]: prints the answer that comes on TOPIC/return, or nothing
+    local out wait="${2:-10}"; out="$(mktemp)"
+    timeout $((wait + 2)) mosquitto_sub -h 127.0.0.1 -t "$1/return" -C 1 -W "$wait" > "$out" 2>/dev/null &
     local pid=$!
     sleep 1
     mosquitto_pub -h 127.0.0.1 -t "$1" -m true 2>/dev/null || true
     wait "$pid" || true
-    local ok=1; if [ -s "$out" ]; then ok=0; fi
+    cat "$out"
     rm -f "$out"
-    return "$ok"
 }
 
-must_wait() {   # the timer waits for 3 quiet minutes, the button only for what is going on right now
+mqtt_answers() { [ -n "$(mqtt_ask "$1")" ]; }
+
+must_wait() {   # is something going on right now?
     # Controller and hardware server do one thing after the other: they answer nothing during a drink,
     # cleaning or pumping. The controller first: what it has ordered is then in the queue of the hardware
-    # server before our question. No answer may also mean broken, then the rule of the timer decides.
-    if [ "$NOW" = 1 ] && [ "$(live_state)" != dosing ] && mqtt_answers Hector9000/get_drinks \
+    # server before our question. No answer may also mean broken, then 3 quiet minutes decide, as they do
+    # when the timer could not ask the display.
+    if { [ "$NOW" = 1 ] || [ "$HELD" = 1 ]; } && [ "$(live_state)" != dosing ] && mqtt_answers Hector9000/get_drinks \
         && mqtt_answers Hector9000/Hardware/arm_position; then return 1; fi
     # the full 3 minutes: a pour writes to the log only at its start and end, and live progress not at all
     busy "-3min"
+}
+
+button_waits() { [ "$(systemctl show hector-update-now -p ActiveState --value 2>/dev/null)" = activating ]; }
+
+wait_for_pause() {   # for the timer. A display that answers "free" has locked itself for the update
+    local end=$((SECONDS + PAUSE_WAIT))
+    while :; do
+        case "$(mqtt_ask Hector9000/system/update/pause 3)" in
+            free) HELD=1; tell installing; return 0 ;;
+            "") return 0 ;;      # no display or an old one: must_wait decides
+        esac
+        if [ "$SECONDS" -ge "$end" ] || button_waits; then return 1; fi
+        sleep 4
+    done
 }
 
 healthy_units() {   # names of everything that works: active and not restarting
@@ -195,7 +245,10 @@ main() {
     if [ -z "$mode" ] && [ "$(conf AUTO_UPDATE 1)" != 1 ]; then log "switched off in ${CONF}"; exit 0; fi
 
     exec 9>"$LOCK"
-    flock -n 9 || { tell running; log "already running"; exit 0; }
+    # The timer is here every minute, so the button waits for its turn. It cannot hide the messages of a timer
+    # run that installs: the display is locked then, and does not lock itself just after a tap.
+    flock -n 9 || { [ "$NOW" = 1 ] && tell checking && flock -w "$LOCK_WAIT" 9; } \
+        || { tell running; log "already running"; exit 0; }
     trap finish EXIT
     tell checking
     mkdir -p "$STATE"
@@ -221,9 +274,14 @@ main() {
     log "new version: backend ${old_b:0:7} -> ${new_b:0:7}, webui ${old_w:0:7} -> ${new_w:0:7}"
     tries="$(awk -v b="$new_b" -v w="$new_w" '$1 == b && $2 == w {n = $3} END {print n + 0}' "${STATE}/rejected")"
     if [ "$tries" -ge "$MAX_TRIES" ]; then tell rejected; log "this version failed before, waiting for a newer one (or: sudo hector-update --retry)"; exit 0; fi
+    if [ -z "$mode" ] && [ -n "$deployed" ]; then
+        local age=$(($(date +%s) - $(stat -c %Y "${STATE}/deployed")))
+        if [ "$age" -ge 0 ] && [ "$age" -lt "$GAP" ]; then later wait "the last update was only $((age / 60)) minutes ago"; fi
+    fi
     if [ "$(conf REQUIRE_CI 1)" = 1 ]; then
-        ci_green backend "$new_b" || later ci "CI of backend ${new_b:0:7} is not green (yet)"
-        ci_green webui "$new_w" || later ci "CI of webui ${new_w:0:7} is not green (yet)"
+        if [ -z "$mode" ] && ci_too_soon "$new_b $new_w"; then later ci "CI was not green (yet) a moment ago"; fi
+        ci_known_green backend "$new_b" || ci_not_green "$new_b $new_w" "CI of backend ${new_b:0:7} is not green (yet)"
+        ci_known_green webui "$new_w" || ci_not_green "$new_b $new_w" "CI of webui ${new_w:0:7} is not green (yet)"
     fi
     if [ "$mode" = --check ]; then log "ready to install"; exit 0; fi
     [ "$(df -Pm "$PREFIX" | awk 'NR == 2 {print $4}')" -ge "$MIN_FREE_MB" ] || later space "less than ${MIN_FREE_MB} MB free"
@@ -236,6 +294,7 @@ main() {
         # a kiosk that FAILED also ends in the menu - then the update may be the cure
         systemctl is-failed --quiet hector-kiosk || later busy "maintenance menu is open"
     fi
+    if [ "$NOW" = 0 ] && ! wait_for_pause; then later busy "somebody is at the display"; fi
     if must_wait; then later busy "Hector is busy"; fi
 
     local good packages_old patches args=(--skip-apt)
@@ -269,6 +328,7 @@ main() {
         exit 1
     fi
     systemctl restart hector.target || true   # the check below decides
+    tell installing                           # again: the display stays locked for some minutes from now on
 
     # ---- everything that worked before must work now
     # The display is back by now. If somebody has ordered, the controller tells the drinks only when that
@@ -278,6 +338,7 @@ main() {
     for ((u = 0; u < 20; u++)); do
         if [ "$missing" != " drink-list" ] || ! busy "-1min"; then break; fi
         log "somebody is using Hector, checking again when it is done"
+        tell installing
         missing="$(broken_since "$good")"
     done
     if [ -n "$missing" ]; then
