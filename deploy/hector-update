@@ -136,6 +136,11 @@ healthy_units() {   # names of everything that works: active and not restarting
     if mqtt_answers Hector9000/get_drinks; then echo drink-list; fi
 }
 
+broken_since() {   # broken_since WORKED_BEFORE: what of it does not work now, in one line
+    local u now; now="$(healthy_units)"
+    for u in $1; do grep -qx -- "$u" <<< "$now" || printf ' %s' "$u"; done
+}
+
 packages() { sed -n '/^PACKAGES=(/,/)/p' "${PREFIX}/backend/deploy/provision.sh" 2>/dev/null || true; }
 
 checkout() {   # checkout BACKEND_SHA WEBUI_SHA
@@ -266,10 +271,14 @@ main() {
     systemctl restart hector.target || true   # the check below decides
 
     # ---- everything that worked before must work now
+    # The display is back by now. If somebody has ordered, the controller tells the drinks only when that
+    # one is finished: ask again (about half a minute each) instead of going back in the middle of it.
     sleep "$SETTLE"
-    local now; now="$(healthy_units)"
-    for u in $good; do
-        grep -qx -- "$u" <<< "$now" || missing="${missing} ${u}"
+    missing="$(broken_since "$good")"
+    for ((u = 0; u < 20; u++)); do
+        if [ "$missing" != " drink-list" ] || ! busy "-1min"; then break; fi
+        log "somebody is using Hector, checking again when it is done"
+        missing="$(broken_since "$good")"
     done
     if [ -n "$missing" ]; then
         rollback "$old_b" "$old_w" "$patches"
@@ -281,7 +290,7 @@ main() {
     echo "$new_b $new_w" > "${STATE}/deployed.new"
     sync "${STATE}/deployed.new" && mv -f "${STATE}/deployed.new" "${STATE}/deployed"
     tell updated
-    note "updated to backend ${new_b:0:7}, webui ${new_w:0:7}; working: $(echo "$now" | tr '\n' ' ')"
+    note "updated to backend ${new_b:0:7}, webui ${new_w:0:7}; working: $(echo "$good" | tr '\n' ' ')"
 }
 
 # one line: bash has read the whole file before provision.sh replaces it

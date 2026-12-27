@@ -25,7 +25,11 @@ esac''',
        echo "{\\"workflow_runs\\": [{\\"head_sha\\": \\"$sha\\", \\"conclusion\\": \\"$(cat "$FAKE/ci")\\"}]}" ;;
 esac''',
     "journalctl": 'cat "$FAKE/journal"',
-    "mosquitto_sub": 'case "$*" in *"$(cat "$FAKE/silent")"*) ;; *) echo answer ;; esac',     # silent: part of a topic
+    # drink: so many lines, so often nobody answers once the services were restarted (a drink is being made)
+    "mosquitto_sub": '''if grep -q "restart hector.target" "$FAKE/calls" && [ -s "$FAKE/drink" ]; then
+    sed -i 1d "$FAKE/drink"; [ -s "$FAKE/drink" ] || echo idle > "$FAKE/live"; exit 0
+fi
+case "$*" in *"$(cat "$FAKE/silent")"*) ;; *) echo answer ;; esac''',     # silent: part of a topic
     "mosquitto_pub": 'case "$*" in *update/state*) echo "$*" >> "$FAKE/told" ;; esac',
 }
 PROVISION = 'PACKAGES=(git)\necho "$*" >> "$FAKE/provision"\n[ ! -e "$HECTOR_PREFIX/backend/bad-provision" ]\n'
@@ -40,7 +44,7 @@ class Pi:
             f = tmp / "bin" / name
             f.write_text("#!/usr/bin/env bash\n" + body + "\n")
             f.chmod(0o755)
-        self.set(live="idle", ci="success", journal="", calls="", provision="", told="", silent="nobody")
+        self.set(live="idle", ci="success", journal="", calls="", provision="", told="", silent="nobody", drink="")
         self.env = dict(
             os.environ, PATH="%s:%s" % (tmp / "bin", os.environ["PATH"]), FAKE=str(self.fake),
             HECTOR_PREFIX=str(tmp / "opt"), HECTOR_UPDATE_CONF=str(tmp / "update.conf"),
@@ -215,6 +219,29 @@ def test_the_button_repairs_a_controller_that_answers_nothing(pi):
     new = pi.push("backend", "file", "new\n")
     pi.set(silent="get_drinks")
     assert pi.run("--now")[0] == 0 and pi.head("backend") == new
+
+
+def test_a_drink_ordered_during_the_check_does_not_bring_the_old_version_back(pi):
+    new = pi.push("backend", "file", "new\n")
+    pi.set(drink="1\n2\n3\n", journal="Server: dose valve 3")
+    code, out = pi.run("--now")
+    assert code == 0 and pi.head("backend") == new, out
+    assert "somebody is using Hector" in out and pi.told()[-1] == "updated"
+
+
+def test_a_controller_that_never_answers_again_brings_the_old_version_back(pi):
+    old = pi.head("backend")
+    pi.push("backend", "file", "new\n")
+    pi.set(drink="1\n" * 100, journal="")            # nothing is going on: no reason to wait
+    code, out = pi.run("--now")
+    assert code == 1 and "drink-list" in out and "somebody is using" not in out
+    assert pi.head("backend") == old
+    pi.set(drink="1\n" * 100, journal="Server: dose valve 3")      # not for ever either
+    pi.push("backend", "file", "newer\n")
+    pi.set(calls="")
+    assert pi.run()[0] == 0                          # the timer waits for quiet first
+    code, out = pi.run("--now")
+    assert code == 1 and pi.head("backend") == old, out
 
 
 def test_the_button_tells_about_the_way_back_and_does_not_try_again(pi):
