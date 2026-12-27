@@ -24,6 +24,16 @@ def test_reboot_runs_default_command():
     assert runner.calls == [["sudo", "-n", "systemctl", "reboot"]]
 
 
+def test_update_starts_the_fixed_unit_that_sudoers_allows():
+    runner = FakeRunner()
+    assert make(runner).handle(hs.UPDATE) is True
+    assert runner.calls == [["sudo", "-n", "systemctl", "start", "--no-block", "hector-update-now.service"]]
+    deploy = os.path.join(os.path.dirname(__file__), "..", "deploy")
+    sudoers = open(os.path.join(deploy, "sudoers.d", "hector9000")).read()
+    assert "    /usr/bin/%s, \\\n" % " ".join(runner.calls[0][2:]) in sudoers
+    assert make(runner).handle(hs.UPDATE, retained=True) is False and len(runner.calls) == 1
+
+
 def test_kiosk_exit_writes_flag_and_kills_kiosk_profile(tmp_path):
     (tmp_path / "kiosk").mkdir()
     flag = tmp_path / "kiosk" / "exit"

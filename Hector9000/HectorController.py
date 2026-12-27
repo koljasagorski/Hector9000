@@ -600,6 +600,10 @@ class HectorController:
                 pass
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.reboot:
                 self._do_system_action(msg, HectorSystem.REBOOT)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.update:
+                self._do_system_action(msg, HectorSystem.UPDATE)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.update_state:
+                pass        # for the display
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.kioskExit:
                 self._do_system_action(msg, HectorSystem.KIOSK_EXIT)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.setTime:

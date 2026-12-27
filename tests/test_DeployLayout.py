@@ -117,3 +117,5 @@ def test_the_updater_is_installed_and_its_timer_is_enabled():
     assert setting(unit("update"), "ExecStart") == ["/usr/local/sbin/hector-update"]
     # hector.target is restarted by the updater: PartOf= would kill the updater in the middle
     assert not setting(unit("update"), "PartOf")
+    assert setting(unit("update-now"), "ExecStart") == ["/usr/local/sbin/hector-update --now"]
+    assert not setting(unit("update-now"), "PartOf")

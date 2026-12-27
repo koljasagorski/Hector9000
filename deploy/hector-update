@@ -3,6 +3,8 @@
 # Hector9000 auto updater. Installed to /usr/local/sbin, started by hector-update.timer.
 #
 #   sudo hector-update            look for a new version and install it (what the timer does)
+#   sudo hector-update --now      the same for the button in the settings: also with AUTO_UPDATE=0, and tells
+#                                 the display over MQTT how it goes (hector-update-now.service)
 #   sudo hector-update --check    only say whether there is one
 #   sudo hector-update --retry    forget rejected versions, then update
 #        hector-update --status   what is installed, what happened last
@@ -16,7 +18,7 @@
 # before must work again, otherwise the old version comes back and the new one is not tried again.
 #
 # Settings: /etc/hector9000/update.conf (KEY=VALUE, parsed, never executed), all optional:
-#   AUTO_UPDATE=1   0 switches the timer runs off (a run by hand with --retry still works)
+#   AUTO_UPDATE=1   0 switches the timer runs off (the button in the settings and --retry still work)
 #   BRANCH=master
 #   REQUIRE_CI=1
 #
@@ -39,7 +41,24 @@ export GIT_TERMINAL_PROMPT=0
 
 log()  { echo "[hector-update] $*"; }
 warn() { echo "[hector-update] WARNING: $*" >&2; }
-later() { log "$* - trying again later"; exit 0; }
+later() { tell "$1"; shift; log "$* - trying again later"; exit 0; }   # later STATE TEXT
+
+# --now: the display shows this (Hector9000WebUI/js/update.js). Retained, because the display itself is
+# restarted by an update and has to learn afterwards how it went; "at" tells it how old the message is.
+NOW=0
+TOLD=""
+tell() {   # checking, loading, installing, or how it ended
+    [ "$NOW" = 1 ] || return 0
+    TOLD="$1"
+    timeout 5 mosquitto_pub -h 127.0.0.1 -t Hector9000/system/update/state -r -q 1 \
+        -m "{\"state\": \"$1\", \"at\": $(date +%s)}" 2>/dev/null || true
+}
+
+KIOSK_STOPPED=0
+finish() {   # whatever happens, the UI comes back and the display does not wait for ever
+    if [ "$KIOSK_STOPPED" = 1 ]; then systemctl start hector-kiosk || true; fi
+    case "$TOLD" in checking|loading|installing) tell failed ;; esac
+}
 
 conf() {   # conf KEY DEFAULT
     local v=""
@@ -151,6 +170,7 @@ main() {
     BRANCH="$(conf BRANCH master)"
     case "$mode" in
         ""|--check|--retry) ;;
+        --now) NOW=1 ;;
         --status) show_status; exit 0 ;;
         -h|--help) sed -n '3,/^set -euo/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//' -e 's/^#$//'; exit 0 ;;
         *) echo "unknown option: $mode (see --help)" >&2; exit 2 ;;
@@ -159,10 +179,13 @@ main() {
     if [ -z "$mode" ] && [ "$(conf AUTO_UPDATE 1)" != 1 ]; then log "switched off in ${CONF}"; exit 0; fi
 
     exec 9>"$LOCK"
-    flock -n 9 || { log "already running"; exit 0; }
+    flock -n 9 || { tell running; log "already running"; exit 0; }
+    trap finish EXIT
+    tell checking
     mkdir -p "$STATE"
     touch "${STATE}/rejected"
     if grep -q 'overlayroot=' /proc/cmdline 2>/dev/null; then
+        tell readonly
         log "read-only root is on, an update would be lost at the next reboot (sudo hector-overlay off)"; exit 0
     fi
     if [ "$mode" = --retry ]; then : > "${STATE}/rejected"; fi
@@ -171,32 +194,33 @@ main() {
     #      an update that was cut off (power) is done again
     local old_b old_w new_b new_w deployed tries
     old_b="$(g backend rev-parse HEAD)"; old_w="$(g webui rev-parse HEAD)"
-    new_b="$(timeout 60 git -C "${PREFIX}/backend" ls-remote origin "refs/heads/${BRANCH}" | cut -f1)" || later "GitHub not reachable"
-    new_w="$(timeout 60 git -C "${PREFIX}/webui" ls-remote origin "refs/heads/${BRANCH}" | cut -f1)" || later "GitHub not reachable"
-    [ -n "$new_b" ] && [ -n "$new_w" ] || later "no branch ${BRANCH} on GitHub"
+    new_b="$(timeout 60 git -C "${PREFIX}/backend" ls-remote origin "refs/heads/${BRANCH}" | cut -f1)" || later offline "GitHub not reachable"
+    new_w="$(timeout 60 git -C "${PREFIX}/webui" ls-remote origin "refs/heads/${BRANCH}" | cut -f1)" || later offline "GitHub not reachable"
+    [ -n "$new_b" ] && [ -n "$new_w" ] || later offline "no branch ${BRANCH} on GitHub"
     deployed="$(cat "${STATE}/deployed" 2>/dev/null || true)"
-    if [ "$deployed" = "$new_b $new_w" ] && [ "$old_b $old_w" = "$deployed" ]; then log "up to date (${new_b:0:7} / ${new_w:0:7})"; exit 0; fi
+    if [ "$deployed" = "$new_b $new_w" ] && [ "$old_b $old_w" = "$deployed" ]; then tell current; log "up to date (${new_b:0:7} / ${new_w:0:7})"; exit 0; fi
     # go back to the last good version, not to a half installed one
     if [ -n "$deployed" ]; then old_b="${deployed% *}"; old_w="${deployed#* }"; fi
 
     log "new version: backend ${old_b:0:7} -> ${new_b:0:7}, webui ${old_w:0:7} -> ${new_w:0:7}"
     tries="$(awk -v b="$new_b" -v w="$new_w" '$1 == b && $2 == w {n = $3} END {print n + 0}' "${STATE}/rejected")"
-    if [ "$tries" -ge "$MAX_TRIES" ]; then log "this version failed before, waiting for a newer one (or: sudo hector-update --retry)"; exit 0; fi
+    if [ "$tries" -ge "$MAX_TRIES" ]; then tell rejected; log "this version failed before, waiting for a newer one (or: sudo hector-update --retry)"; exit 0; fi
     if [ "$(conf REQUIRE_CI 1)" = 1 ]; then
-        ci_green backend "$new_b" || later "CI of backend ${new_b:0:7} is not green (yet)"
-        ci_green webui "$new_w" || later "CI of webui ${new_w:0:7} is not green (yet)"
+        ci_green backend "$new_b" || later ci "CI of backend ${new_b:0:7} is not green (yet)"
+        ci_green webui "$new_w" || later ci "CI of webui ${new_w:0:7} is not green (yet)"
     fi
     if [ "$mode" = --check ]; then log "ready to install"; exit 0; fi
-    [ "$(df -Pm "$PREFIX" | awk 'NR == 2 {print $4}')" -ge "$MIN_FREE_MB" ] || later "less than ${MIN_FREE_MB} MB free"
+    [ "$(df -Pm "$PREFIX" | awk 'NR == 2 {print $4}')" -ge "$MIN_FREE_MB" ] || later space "less than ${MIN_FREE_MB} MB free"
 
+    tell loading
     # ---- load everything first, then wait for a quiet moment
-    for r in "${REPOS[@]}"; do timeout 900 git -C "${PREFIX}/${r}" fetch -q origin "$BRANCH" || later "download of ${r} failed"; done
-    g backend cat-file -e "${new_b}^{commit}" && g webui cat-file -e "${new_w}^{commit}" || later "commit not in the download"
+    for r in "${REPOS[@]}"; do timeout 900 git -C "${PREFIX}/${r}" fetch -q origin "$BRANCH" || later offline "download of ${r} failed"; done
+    g backend cat-file -e "${new_b}^{commit}" && g webui cat-file -e "${new_w}^{commit}" || later offline "commit not in the download"
     if systemctl is-active --quiet hector-maint; then
         # a kiosk that FAILED also ends in the menu - then the update may be the cure
-        systemctl is-failed --quiet hector-kiosk || later "maintenance menu is open"
+        systemctl is-failed --quiet hector-kiosk || later busy "maintenance menu is open"
     fi
-    if busy "-3min"; then later "Hector is busy"; fi
+    if busy "-3min"; then later busy "Hector is busy"; fi
 
     local good packages_old patches args=(--skip-apt)
     good="$(healthy_units)"
@@ -206,10 +230,11 @@ main() {
     save_local_edits "$patches"
 
     # from here on nobody can order a drink; whatever happens, the UI comes back at the end
-    trap 'systemctl start hector-kiosk || true' EXIT
+    KIOSK_STOPPED=1
+    tell installing
     systemctl stop hector-kiosk || true
     # again the full 3 minutes: a pour writes to the log only at its start and end, and live progress not at all
-    if busy "-3min"; then later "Hector is busy"; fi
+    if busy "-3min"; then later busy "Hector is busy"; fi
 
     # ---- install
     local ok=1 missing="" u
@@ -223,6 +248,7 @@ main() {
     if [ "$ok" = 0 ]; then
         rollback "$old_b" "$old_w" "$patches"
         echo "$new_b $new_w $((tries + 1))" >> "${STATE}/rejected"
+        tell failed
         note "FAILED to install ${new_b:0:7} / ${new_w:0:7} (try $((tries + 1)) of ${MAX_TRIES}), old version is back"
         exit 1
     fi
@@ -237,11 +263,13 @@ main() {
     if [ -n "$missing" ]; then
         rollback "$old_b" "$old_w" "$patches"
         echo "$new_b $new_w $MAX_TRIES" >> "${STATE}/rejected"
+        tell failed
         note "REJECTED ${new_b:0:7} / ${new_w:0:7}: not working after the update:${missing}. Old version is back"
         exit 1
     fi
     echo "$new_b $new_w" > "${STATE}/deployed.new"
     sync "${STATE}/deployed.new" && mv -f "${STATE}/deployed.new" "${STATE}/deployed"
+    tell updated
     note "updated to backend ${new_b:0:7}, webui ${new_w:0:7}; working: $(echo "$now" | tr '\n' ' ')"
 }
 

@@ -24,6 +24,8 @@ class APITopics:
     openAllValves = "openAllValves"
     closeAllValves = "closeAllValves"
     reboot = "system/reboot"
+    update = "system/update"            # install a new version now, if there is one; any payload
+    update_state = "system/update/state"    # how it goes, retained, sent by deploy/hector-update to the display
     kioskExit = "system/kioskExit"
     setTime = "system/setTime"          # payload: epoch seconds (admin dashboard "set clock")
 

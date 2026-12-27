@@ -1,0 +1,12 @@
+[Unit]
+Description=Hector9000 update now (button in the settings of the display)
+Documentation=file:///opt/hector9000/backend/deploy/README.md
+
+[Service]
+Type=oneshot
+# Started by the controller, see HectorSystem.UPDATE and sudoers.d/hector9000. Its own unit, because the
+# one of the timer does nothing with AUTO_UPDATE=0. Same checks and the same way back; hector-update
+# locks itself, so the two cannot get into each other's way.
+# No PartOf=hector.target: the update restarts that and would kill itself in the middle.
+ExecStart=/usr/local/sbin/hector-update --now
+TimeoutStartSec=60min
