@@ -311,6 +311,17 @@ def test_set_time_with_a_bad_payload_runs_nothing_and_reports_a_warning(controll
     assert len(err) == 1 and err[0]["source"] == "system" and err[0]["level"] == "warning"
 
 
+def test_update_from_the_display_starts_it_and_answers(controller):
+    from Hector9000.utils import HectorSystem
+    runner = Runner()
+    controller.system = HectorSystem.HectorSystem(runner=runner, log=lambda m: None)
+    controller.on_message(None, None, Msg("Hector9000/system/update", b"--retry; reboot"))
+    assert runner.calls == [HectorSystem.DEFAULT_COMMANDS[HectorSystem.UPDATE]]      # nothing of the payload
+    assert ("Hector9000/system/update/return", "ok", False) in controller.client.sent
+    controller.on_message(None, None, Msg("Hector9000/system/update/state", b'{"state": "checking", "at": 1}'))
+    assert len(runner.calls) == 1
+
+
 def test_retained_set_time_is_ignored_silently(controller):
     from Hector9000.utils import HectorSystem
     runner = Runner()

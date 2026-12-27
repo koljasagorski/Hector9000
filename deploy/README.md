@@ -159,11 +159,19 @@ und die Version wird nicht noch einmal versucht. Schlägt schon die Installation
 
 ```bash
 sudo hector-update --status             # installierter Stand, letztes Ereignis, abgelehnte Versionen
+sudo hector-update --now                # wie der Knopf am Display: auch bei AUTO_UPDATE=0, mit Rückmeldung per MQTT
 sudo hector-update --check              # nur nachsehen
 sudo hector-update                      # sofort statt beim nächsten Timer
 sudo hector-update --retry              # abgelehnte Version doch noch einmal versuchen
 journalctl -u hector-update             # Protokoll
+journalctl -u hector-update-now         # Protokoll der Läufe über den Knopf am Display
 ```
+
+Am Display geht es ohne Shell: Einstellungen, „Update einspielen“, zweimal tippen. Der Controller startet dann
+`hector-update-now.service`; mehr als genau diesen Befehl erlaubt sudoers nicht, und vom Display kommt keine Angabe mit. Es gelten
+dieselben Bedingungen wie oben (grüne CI, 3 Minuten Ruhe, Rückweg), nur `AUTO_UPDATE=0` zählt hier nicht. Wie es läuft, meldet
+`hector-update --now` auf `Hector9000/system/update/state` (retained): `checking`, `loading`, `installing`, am Ende `updated`, `current`,
+`busy`, `ci`, `offline`, `rejected`, `readonly`, `space`, `running` oder `failed`.
 
 Einstellungen (alle optional) in `/etc/hector9000/update.conf`: `AUTO_UPDATE=0` (aus), `BRANCH=master`, `REQUIRE_CI=1`.
 

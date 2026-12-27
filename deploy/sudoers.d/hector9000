@@ -5,6 +5,7 @@
 # "restart hector-*" would allow "restart hector-x ssh.service".
 Cmnd_Alias HECTOR_CTL = \
     /usr/bin/systemctl reboot, \
+    /usr/bin/systemctl start --no-block hector-update-now.service, \
     /usr/bin/systemctl stop hector-kiosk, \
     /usr/bin/systemctl start hector-kiosk, \
     /usr/bin/systemctl restart hector-server, \

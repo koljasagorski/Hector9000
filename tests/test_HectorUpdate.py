@@ -1,4 +1,6 @@
 """deploy/hector-update against local git repositories, with stand-ins for systemctl, curl & co."""
+import fcntl
+import json
 import os
 import shutil
 import subprocess
@@ -24,7 +26,7 @@ esac''',
 esac''',
     "journalctl": 'cat "$FAKE/journal"',
     "mosquitto_sub": 'echo drinks',
-    "mosquitto_pub": 'true',
+    "mosquitto_pub": 'case "$*" in *update/state*) echo "$*" >> "$FAKE/told" ;; esac',
 }
 PROVISION = 'PACKAGES=(git)\necho "$*" >> "$FAKE/provision"\n[ ! -e "$HECTOR_PREFIX/backend/bad-provision" ]\n'
 
@@ -38,7 +40,7 @@ class Pi:
             f = tmp / "bin" / name
             f.write_text("#!/usr/bin/env bash\n" + body + "\n")
             f.chmod(0o755)
-        self.set(live="idle", ci="success", journal="", calls="", provision="")
+        self.set(live="idle", ci="success", journal="", calls="", provision="", told="")
         self.env = dict(
             os.environ, PATH="%s:%s" % (tmp / "bin", os.environ["PATH"]), FAKE=str(self.fake),
             HECTOR_PREFIX=str(tmp / "opt"), HECTOR_UPDATE_CONF=str(tmp / "update.conf"),
@@ -80,6 +82,12 @@ class Pi:
         p = subprocess.run(["bash", SCRIPT] + list(args), env=self.env, stdout=subprocess.PIPE,
                            stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
         return p.returncode, p.stdout
+
+    def told(self):
+        """the states the display was told, in order"""
+        lines = (self.fake / "told").read_text().splitlines()
+        assert all(" -r " in line for line in lines)      # the display is restarted in between
+        return [json.loads(line[line.index("{"):])["state"] for line in lines]
 
     def kiosk_is_back(self):
         calls = (self.fake / "calls").read_text().splitlines()
@@ -168,3 +176,55 @@ def test_switch_and_check_do_not_change_anything(pi):
     (pi.tmp / "update.conf").write_text("AUTO_UPDATE=0\n")
     assert "switched off" in pi.run()[1]
     assert pi.head("backend") == old
+
+
+def test_the_button_installs_at_once_even_if_the_timer_is_switched_off(pi):
+    new = pi.push("backend", "file", "new\n")
+    (pi.tmp / "update.conf").write_text("AUTO_UPDATE=0\n")
+    code, out = pi.run("--now")
+    assert code == 0 and pi.head("backend") == new, out
+    assert pi.told() == ["checking", "loading", "installing", "updated"] and pi.kiosk_is_back()
+    pi.set(told="")
+    pi.run("--now")
+    assert pi.told() == ["checking", "current"]
+
+
+@pytest.mark.parametrize("why,state", [
+    ({"ci": "failure"}, ["checking", "ci"]), ({"live": "dosing"}, ["checking", "loading", "busy"]),
+    ({"journal": "Server: open valve 3"}, ["checking", "loading", "busy"])])
+def test_the_button_keeps_the_rules_and_says_why_nothing_happens(pi, why, state):
+    old = pi.head("backend")
+    pi.push("backend", "file", "new\n")
+    pi.set(**why)
+    assert pi.run("--now")[0] == 0
+    assert pi.head("backend") == old and pi.told() == state
+
+
+def test_the_button_tells_about_the_way_back_and_does_not_try_again(pi):
+    old = pi.head("webui")
+    pi.push("webui", "broken-hector-server", "")
+    assert pi.run("--now")[0] == 1
+    assert pi.head("webui") == old and pi.told()[-2:] == ["installing", "failed"]
+    pi.run("--now")
+    assert pi.told()[-2:] == ["checking", "rejected"]
+
+
+def test_the_display_hears_about_no_network_a_running_update_and_a_crash(pi):
+    shutil.move(str(pi.tmp / "hub"), str(pi.tmp / "gone"))
+    pi.run("--now")
+    assert pi.told() == ["checking", "offline"]
+    pi.set(told="")
+    with open(str(pi.tmp / "lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        pi.run("--now")
+    assert pi.told() == ["running"]
+    pi.set(told="")
+    shutil.move(str(pi.tmp / "opt" / "backend"), str(pi.tmp / "nobackend"))
+    assert pi.run("--now")[0] != 0
+    assert pi.told() == ["checking", "failed"]
+
+
+def test_the_timer_tells_the_display_nothing(pi):
+    pi.push("backend", "file", "new\n")
+    assert pi.run()[0] == 0
+    assert pi.told() == []

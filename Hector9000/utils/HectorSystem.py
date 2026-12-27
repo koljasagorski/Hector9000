@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf8 -*-
 ##
-#   HectorSystem.py       System actions (reboot, leave kiosk fullscreen, set the
+#   HectorSystem.py       System actions (reboot, update, leave kiosk fullscreen, set the
 #                         clock) triggered from the WebUI / admin dashboard via MQTT.
 #
 #   The commands are fixed argv lists from the config. The MQTT payload is
@@ -17,6 +17,7 @@ import subprocess
 
 REBOOT = "reboot"
 KIOSK_EXIT = "kiosk_exit"
+UPDATE = "update"
 SET_TIME = "set_time"
 
 # "Set clock" accepts exactly ten digits of epoch seconds in this range. It must match the
@@ -35,6 +36,9 @@ KIOSK_PROFILE_MARKER = "hector9000-kiosk-profile"
 DEFAULT_COMMANDS = {
     # Needs passwordless sudo for the Hector user (default on Raspberry Pi OS).
     REBOOT: ["sudo", "-n", "systemctl", "reboot"],
+    # Fixed unit, nothing to choose: hector-update --now decides what is installed, and whether.
+    # --no-block: it takes minutes and restarts the controller on the way.
+    UPDATE: ["sudo", "-n", "systemctl", "start", "--no-block", "hector-update-now.service"],
     # The exit flag is written by write_kiosk_exit_flag() before this runs.
     KIOSK_EXIT: ["pkill", "-f", KIOSK_PROFILE_MARKER],
     # {epoch} is replaced by an integer that was checked against the range above.
