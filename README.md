@@ -123,6 +123,7 @@ poured until the next drink starts. `HectorController.py` publishes what is bein
 | `Hector9000/event/step` | `phase`: `arm_out`, then `pour` and `poured` per ingredient, (`aborted`), `arm_in`, `end`; with ingredient, position, planned and measured ml, result |
 | `Hector9000/Hardware/valve_dose/progress` | about twice a second while pouring: `{"valve":4,"ml":17,"target":40,"s":2.1}` |
 | `Hector9000/get_positions` | answer on `/return`: which bottle is on which position (1 to 12) |
+| `Hector9000/set_alcohol` | `{"name": "Gin & Tonic", "ml": {"gin": 35}}`: how much of its spirits a drink gets (5 to 100 ml for a 400 ml cup), kept in the database; answer with `ok` on `/return` |
 
 The details are in `Hector9000/utils/Events.py`, `HectorServer.py` and `HectorRemote.py`.
 

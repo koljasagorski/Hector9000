@@ -211,4 +211,35 @@ def menu(available):
     return list(found.values())
 
 
-available_drinks = menu(available_ingredients)
+_recipes = menu(available_ingredients)      # as written above
+available_drinks = list(_recipes)           # with the amounts set on the display
+
+ALCOHOL_ML = (5, 100)       # least and most of one spirit that can be set (recipes are for 400 ml)
+
+
+def recipe_ml(name, code):
+    """ml of an ingredient as written in the recipe, None if the drink is not on the menu or has none of it."""
+    for drink in _recipes:
+        if drink["name"] == name:
+            for step in drink["recipe"]:
+                if step[0] == "ingr" and step[1] == code:
+                    return step[2]
+    return None
+
+
+def valid_alcohol(name, code, ml):
+    """Only spirits can be changed, only where the recipe has them, only within ALCOHOL_ML."""
+    return (type(ml) is int and ALCOHOL_ML[0] <= ml <= ALCOHOL_ML[1]
+            and recipe_ml(name, code) is not None and bool(ingredients[code][1]))
+
+
+def set_alcohol(amounts):
+    """Puts {drink name: {code: ml}} into the drinks on the menu. What is not valid (any more) is ignored."""
+    def changed(drink):
+        own = amounts.get(drink["name"])
+        own = own if isinstance(own, dict) else {}
+        return dict(drink, recipe=[
+            (step[0], step[1], own[step[1]]) if step[0] == "ingr" and step[1] in own
+            and valid_alcohol(drink["name"], step[1], own[step[1]]) else step
+            for step in drink["recipe"]])
+    available_drinks[:] = [changed(drink) for drink in _recipes]

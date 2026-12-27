@@ -402,3 +402,56 @@ def test_an_abort_while_the_bottle_is_changed(controller):
     steps = order(controller, hector)
     assert phases_of(steps)[-4:] == ["refill", "aborted", "arm_in", "end"] and len(hector.dosed) == 1
     assert ended(controller, "aborted")
+
+
+def alcohol(controller, payload, retain=False):
+    msg = Msg("Hector9000/set_alcohol", payload if isinstance(payload, bytes) else json.dumps(payload).encode())
+    msg.retain = retain
+    controller.on_message(None, None, msg)
+    return controller.client.events("Hector9000/set_alcohol/return")[-1]
+
+
+def poured(name):
+    drink = next(d for d in drinks.available_drinks if d["name"] == name)
+    return {step[1]: step[2] for step in drink["recipe"] if step[0] == "ingr"}
+
+
+def test_the_alcohol_of_a_drink_can_be_changed_and_survives_a_restart(tmp_path, monkeypatch):
+    from Hector9000.conf.database import Database
+    monkeypatch.chdir(tmp_path)
+    c = HC.HectorController.__new__(HC.HectorController)
+    c.TopicPrefix, c.db, c.client, c.alcohol = "Hector9000/", Database(), FakeClient(), {}
+    drink = next(d for d in drinks.available_drinks if drinks.alcoholic(d))
+    name, before = drink["name"], poured(drink["name"])
+    code = next(k for k in before if drinks.ingredients[k][1])
+    soft = next(k for k in before if not drinks.ingredients[k][1])
+    try:
+        assert alcohol(c, {"name": name, "ml": {code: 15}}) == {"name": name, "ok": True, "ml": {code: 15}}
+        assert poured(name) == dict(before, **{code: 15})
+        listed = next(d for d in json.loads(c.available_drinks_as_JSON())["drinks"] if d["name"] == name)
+        entry = next(i for i in listed["ingredients"] if i["code"] == code)
+        assert entry["ml"] == 15 and entry["recipe_ml"] == before[code]
+
+        for bad in ({"name": name, "ml": {code: 0}}, {"name": name, "ml": {code: 101}}, {"name": name, "ml": {code: "20"}},
+                    {"name": name, "ml": {code: True}}, {"name": name, "ml": {soft: 20}}, {"name": name, "ml": {}},
+                    {"name": "Nonsense", "ml": {code: 20}}, {"name": [], "ml": {code: 20}}, {"name": name}, [], b"\xff"):
+            assert alcohol(c, bad)["ok"] is False, bad
+        assert alcohol(c, {"name": name, "ml": {code: 20}}, retain=True)["ok"] is False
+        assert poured(name)[code] == 15
+
+        drinks.set_alcohol({})
+        again = HC.HectorController.__new__(HC.HectorController)
+        again.db = Database()
+        drinks.set_alcohol(again._load_alcohol())
+        assert poured(name)[code] == 15
+
+        assert alcohol(c, {"name": name, "ml": {code: before[code]}})["ok"] and c.alcohol == {}   # as in the recipe
+        assert poured(name) == before
+    finally:
+        drinks.set_alcohol({})
+
+
+def test_broken_amounts_in_the_database_change_nothing():
+    before = [d["recipe"] for d in drinks.available_drinks]
+    drinks.set_alcohol({drinks.available_drinks[1]["name"]: 7, "gone": {"gin": 20}, drinks.available_drinks[2]["name"]: {"gin": 9999}})
+    assert [d["recipe"] for d in drinks.available_drinks] == before
