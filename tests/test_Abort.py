@@ -1029,3 +1029,13 @@ def test_the_scale_is_left_alone_while_something_happens(server, monkeypatch):
     server.watch_glass()
     server.watch_glass()
     assert looks == [1]
+
+
+@pytest.mark.parametrize("retract, rest", [(0, 280), (1, 430)])
+def test_bell_strikes_with_a_run_up(rig, hw, monkeypatch, retract, rest):
+    moves = []
+    monkeypatch.setattr(hw, "_set_pwm", lambda channel, on, off: moves.append((channel, off)))
+    monkeypatch.setattr(sys.modules["Hector9000.HectorHardware"], "sleep", lambda s: moves.append(s))
+    hw.ping(3, retract)
+    bell, back = (12, 458), (12, 360)
+    assert moves == [bell, .3, back, .2, bell, .2, back, .2, bell, .2, (12, rest)]

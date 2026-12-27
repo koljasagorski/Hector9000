@@ -28,7 +28,8 @@ config = {
             (375, 250)  # ch 11
         ],
         "fingerchannel": 12,
-        "fingerpositions": (280, 430, 450),  # retracted, above bell, bell
+        "fingerpositions": (280, 430, 458),  # retracted, above bell, bell (1 step is about 0.2 mm at a 30 mm lever)
+        "fingerwindup": 360,  # back to here between two strokes; smaller = more run-up = harder (280 to 430)
         "lightpin": 22,
         "lightpwmchannel": 13,
         "lightpositions": (0, 500)
