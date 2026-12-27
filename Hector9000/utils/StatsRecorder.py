@@ -21,7 +21,7 @@ import json
 import re
 
 from Hector9000.utils import Events
-from Hector9000.utils.StatsStore import drink_name, renamed
+from Hector9000.utils.DrinkNames import drink_name, renamed
 
 STALE_DOSE_S = 150         # a dose without any sign of life this long was aborted
 RATE_WINDOW_S = 60.0

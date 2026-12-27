@@ -26,6 +26,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from Hector9000.utils import StatsInsights
+from Hector9000.utils.DrinkNames import drink_name, renamed
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -123,21 +124,6 @@ COUNTED = ("ok", "partial")  # doses that count as a served drink
 # counters with a name in them that came over the (anonymous) broker, and the group they belong to:
 # ml:<ingredient>, ui:<action>:<detail>. All others are named by this program and never limited.
 NAMED = re.compile(r"(ml|ui:[^:]+):")
-
-# drinks that got a new name: the rows keep the old one, everything that is shown uses the new one
-RENAMED = {"Moscow Mule": "Kiew Mule"}
-
-
-def drink_name(name):
-    return RENAMED.get(name, name)
-
-
-def renamed(text):
-    """The same for a message that contains the name of a drink."""
-    text = text or ""
-    for old, new in RENAMED.items():
-        text = text.replace(old, new)
-    return text
 
 
 def taken(planned, pours, status, failed=()):

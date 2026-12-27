@@ -18,7 +18,7 @@ def test_all_fourteen_drinks_can_be_made_from_what_is_there():
     assert len(menu) == 14 and len({d["name"] for d in menu}) == 14
     assert all(code in HERE for d in menu for code in codes(d))
     by_name = {d["name"]: d for d in menu}
-    assert codes(by_name["Kiew Mule"]) == ["vodka", "lemon", "gga"]
+    assert codes(by_name["Kyjiw Mule"]) == ["vodka", "lemon", "gga"]
     assert codes(by_name["Raspberry Zero"]) == ["oj", "lemon", "gren"]
 
 

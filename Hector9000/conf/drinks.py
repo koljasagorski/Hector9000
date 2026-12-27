@@ -14,7 +14,7 @@ import webcolors
 from Hector9000.conf import database as DB
 drink_list = [
     {
-        "name": "Kiew Mule",
+        "name": "Kyjiw Mule",
         "color": "#80FF20",
         "recipe": [
             ("ingr", "vodka", 60),
@@ -22,7 +22,7 @@ drink_list = [
             ("ingr", "gibe", 180)
         ]
     }, {
-        "name": "Kiew Mule",            # without ginger beer and lime
+        "name": "Kyjiw Mule",            # without ginger beer and lime
         "color": "#80FF20",
         "recipe": [
             ("ingr", "vodka", 60),

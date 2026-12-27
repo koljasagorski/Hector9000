@@ -192,7 +192,7 @@ def test_public_stats_aggregate(store):
     t = s["totals"]
     assert (t["served"], t["ok"], t["partial"], t["failed"]) == (5, 4, 1, 1)
     assert t["volume_ml"] == 1350 and t["alcoholic"] == 2 and t["non_alcoholic"] == 3
-    assert [d["name"] for d in s["by_drink"]][:2] == ["Mate", "Kiew Mule"]
+    assert [d["name"] for d in s["by_drink"]][:2] == ["Mate", "Kyjiw Mule"]
     assert s["by_drink"][0]["count"] == 3 and s["by_drink"][0]["share"] == 60.0
     assert s["by_hour_of_day"][20] == 4 and s["by_hour_of_day"][21] == 1
     assert s["recent"]["today"] == 1 and s["recent"]["yesterday"] == 4
@@ -683,7 +683,7 @@ def old_database(path):
     con.executescript(OLD_SCHEMA)
     con.execute("INSERT INTO meta VALUES('share_started', '900')")
     con.execute("INSERT INTO doses VALUES(1, 1000, 1025, 2, 'Moscow Mule', 1, 'ok', 400, 180, 25, ?, '[]')", (json.dumps(PLAN),))
-    con.execute("INSERT INTO doses VALUES(2, 2000, 2025, 2, 'Kiew Mule', 1, 'partial', 400, 60, 25, ?, '[\"oj\"]')", (json.dumps(PLAN),))
+    con.execute("INSERT INTO doses VALUES(2, 2000, 2025, 2, 'Kyjiw Mule', 1, 'partial', 400, 60, 25, ?, '[\"oj\"]')", (json.dumps(PLAN),))
     con.execute("INSERT INTO doses VALUES(3, 3000, NULL, 4, 'Screwdriver', 1, 'running', 400, 0, NULL, ?, NULL)", (json.dumps(PLAN),))
     con.executemany("INSERT INTO ingredient_use VALUES(?,?,?,?,?,?,?)", [
         (1, 1, 1000, "vodka", "Vodka", 60, 1), (2, 1, 1000, "oj", "Orange Juice", 120, 0), (3, 2, 2000, "vodka", "Vodka", 60, 1)])
@@ -712,7 +712,7 @@ def content(path):
 def check_migrated(store):
     s = store.public_stats(4000, tz=UTC)
     assert (s["totals"]["served"], s["totals"]["volume_ml"], s["lifetime"]["served"]) == (2, 240, 2)
-    assert [(d["name"], d["count"]) for d in s["by_drink"]] == [("Kiew Mule", 2)]        # one drink, renamed
+    assert [(d["name"], d["count"]) for d in s["by_drink"]] == [("Kyjiw Mule", 2)]        # one drink, renamed
     assert s["doom"]["seconds"] == 90 and s["maintenance"]["clean"] == 1 and s["errors"]["total"] == 1
     assert s["machine"]["temp_peak_c"] == 61.0 and s["machine"]["running_h"] is not None
     c = store.counters()
@@ -934,7 +934,7 @@ def test_the_old_name_of_a_drink_is_shown_nowhere(tmp_path):
         for action in ("open", "back", "order", "abort"):
             ui(rec, at, action, "Moscow Mule", 3)
         rec.handle("Hector9000/doseDrink", "4", at)
-        assert rec.live["drink"] == "Kiew Mule"
+        assert rec.live["drink"] == "Kyjiw Mule"
         start(rec, at, name="Moscow Mule")
         step(rec, at + 5, "poured", 1, drink="Moscow Mule")
         rec.handle("Hector9000/event/error", json.dumps({"source": "dosing", "message": "Moscow Mule: Orange Juice (120 ml) fehlt"}), at + 6)
@@ -945,20 +945,26 @@ def test_the_old_name_of_a_drink_is_shown_nowhere(tmp_path):
     shown += [build(store, now + 900).decode("utf-8-sig") for _, _, build in StatsShare.LISTS]
     shown.append(StatsShare.summary(store._dose_rows(), now + 900, app.public_stats()))
     assert [text for text in shown if "Moscow" in text] == []
-    assert "Kiew Mule: Vodka (60 ml) wurde nicht dosiert" in shown[1] and "Kiew Mule: Orange Juice (120 ml) fehlt" in shown[2]
+    assert "Kyjiw Mule: Vodka (60 ml) wurde nicht dosiert" in shown[1] and "Kyjiw Mule: Orange Juice (120 ml) fehlt" in shown[2]
     store.close()
+
+
+def test_both_old_names_count_as_the_new_one(store):
+    for i, name in enumerate(("Moscow Mule", "Kiew Mule", "Kyjiw Mule")):
+        store.finish_dose(store.start_dose(1000 + i * 60, 1, name, True, 400, PLAN), 1020 + i * 60, "ok")
+    assert [(d["name"], d["count"]) for d in store.public_stats(4000, tz=UTC)["by_drink"]] == [("Kyjiw Mule", 3)]
 
 
 def test_a_renamed_drink_has_its_new_name_while_it_is_made(store):
     notices = []
     rec = StatsRecorder(store, on_notice=lambda kind, text: notices.append((kind, text)))
     rec.handle("Hector9000/event/dose", json.dumps({"drink_id": 4, "drink": "Moscow Mule", "ingredients": PLAN}), 1000)
-    assert rec.live["drink"] == "Kiew Mule"
+    assert rec.live["drink"] == "Kyjiw Mule"
     again = StatsRecorder(store)                         # restarted in the middle of it
     again.resume(1005)
-    assert again.live["drink"] == "Kiew Mule"
+    assert again.live["drink"] == "Kyjiw Mule"
     rec.handle("Hector9000/event/dose_done", json.dumps({"drink_id": 4, "status": "ok", "duration_s": 20}), 1020)
-    assert notices == [("dose_ok", "Kiew Mule")]
+    assert notices == [("dose_ok", "Kyjiw Mule")]
 
 
 def test_nothing_is_said_about_the_display_if_it_never_reported(rec, store):
@@ -1008,4 +1014,4 @@ def test_steps_cannot_start_more_drinks_than_the_dose_limit(rec, store):
 def test_old_names_are_shown_with_the_new_name(store):
     store.add_ui(1000, "open", "Moscow Mule")
     store.flush()
-    assert store.recent_ui()[0]["detail"] == "Kiew Mule"
+    assert store.recent_ui()[0]["detail"] == "Kyjiw Mule"

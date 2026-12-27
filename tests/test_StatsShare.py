@@ -245,12 +245,12 @@ def test_every_ingredient_is_in_the_cloud_at_once(cloud, store):
     assert list(row)[:11] == ["Nr", "Beginn", "Ende", "Getränk", "Alkohol", "Status", "Menge_ml", "Dauer_s", "Becher_ml",
                               "Zutaten", "Nicht_dosiert"]                # columns of the first version, in their place
     assert (row["Getränk"], row["Status"], row["Menge_ml"], row["Zutaten"]) == (
-        "Kiew Mule", "abgebrochen", "74", "Gin 43 ml, Tonic Water 31 ml")
+        "Kyjiw Mule", "abgebrochen", "74", "Gin 43 ml, Tonic Water 31 ml")
     assert (row["Erste_Zutat_nach_s"], row["Abgebrochen_bei"], row["Abgebrochen_nach_s"]) == ("3.5", "Tonic Water", "15.5")
     assert [(r["Zutat"], r["Menge_ml"]) for r in table(cloud.files["zutaten.csv"])] == [("Gin", "43"), ("Tonic Water", "31")]
     first, second = table(cloud.files["zapfungen.csv"])
     assert [first[k] for k in ("Getränk", "Schritt", "Zutat", "Platz", "Soll_ml", "Ist_ml", "Dauer_s", "Erster_Tropfen_s",
-                               "Ergebnis")] == ["Kiew Mule", "1", "Gin", "5", "40", "43", "5.5", "0.9", "ok"]
+                               "Ergebnis")] == ["Kyjiw Mule", "1", "Gin", "5", "40", "43", "5.5", "0.9", "ok"]
     assert second["Ergebnis"] == "abgebrochen"
     assert json.loads(cloud.files["statistik.json"]) == {"totals": {"served": 1}}
 
@@ -317,7 +317,7 @@ def test_days_hours_events_and_faults(cloud, store):
         "60", "50.5", "51.0", "-60.0", "60.0", "")
     events = [(r["Bereich"], r["Ereignis"], r["Details"], r["Sekunden"]) for r in table(cloud.files["ereignisse.csv"])]
     assert events == [("Maschine", "Doom", "", "95"), ("Maschine", "Update", "backend aaa -> bbb", ""), ("Maschine", "Admin", "", ""),
-                      ("Display", "Getränk angesehen", "Kiew Mule", ""), ("Display", "falsches Kennwort", "", "")]
+                      ("Display", "Getränk angesehen", "Kyjiw Mule", ""), ("Display", "falsches Kennwort", "", "")]
     assert [(r["Quelle"], r["Stufe"], r["Meldung"]) for r in table(cloud.files["stoerungen.csv"])] == [
         ("dosing", "error", "Gin fehlt"), ("controller", "warning", "")]
     everything = b"".join(cloud.files.values()).decode("utf-8", "replace")

@@ -97,8 +97,8 @@ wird nicht übertragen und nicht gespeichert, auch kein falsches Kennwort.
   bis zum nächsten Getränk), damit nicht jeder Tipp auf die Karte schreibt; beim Beenden des Dienstes werden sie gesichert.
 * **Was der Pi nicht sagt, bleibt leer** („–“), es wird kein Wert erfunden. Netz und Karte zählen nur, solange der Dienst läuft.
   Abstürze zählt nur das schlanke OS (dort startet systemd jeden Dienst einzeln neu); auf dem alten Pi startet `start.sh` alles, dort bleibt das Feld leer.
-* **Umbenannte Getränke:** Aus „Moscow Mule“ wurde „Kiew Mule“. Alte Zeilen behalten ihren Namen in der Datenbank (und im CSV-Export des Dashboards),
-  angezeigt und gezählt werden sie überall unter dem neuen, auch in Störungstexten und im Chat (`RENAMED` in `utils/StatsStore.py`).
+* **Umbenannte Getränke:** Aus „Moscow Mule“ und „Kiew Mule“ wurde „Kyjiw Mule“. Alte Zeilen behalten ihren Namen in der Datenbank (und im CSV-Export des Dashboards),
+  angezeigt und gezählt werden sie überall unter dem neuen, auch in Störungstexten und im Chat (`RENAMED` in `utils/DrinkNames.py`, gilt auch für gespeicherte Alkoholmengen).
 * **Update und Rückweg:** Eine ältere `stats.db` wird beim Start ohne Verlust ergänzt, auch wenn der Strom dabei ausfällt. Eine ältere Version des
   Dienstes kann mit der neuen Datei weiterarbeiten. Die Tageszähler werden bei jedem Start aus den Zeilen nachgezählt, die größere Zahl gilt.
 
