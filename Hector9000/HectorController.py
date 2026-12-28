@@ -171,8 +171,50 @@ class HectorController:
                 continue        # nothing connected
             name, alcohol = drinks.ingredients.get(code, (code, False))[:2]
             positions.append({"position": position, "code": code, "name": name, "alcohol": bool(alcohol)})
+        # what could be connected instead (set_position)
+        choices = [{"code": code, "name": value[0], "alcohol": bool(value[1])}
+                   for code, value in drinks.ingredients.items() if code not in drinks.available_ingredients]
+        self.client.publish(self.TopicPrefix + mqttTopics.APITopics.get_positions + "/return", json.dumps(
+            {"positions": positions, "choices": choices}, ensure_ascii=False, separators=(",", ":")))
+
+    def _do_set_position(self, msg):
+        """{"position", "code"}: another bottle is there now, "" = none. The menu follows at once."""
+        position, ok = None, False
+        try:
+            data = json.loads(msg.payload.decode("utf-8"))
+            position, code = data["position"], data["code"]
+            ok = not getattr(msg, "retain", False) and self._can_connect(position, code)
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            warning("set_position not understood: %s" % e)
+        if ok:
+            try:
+                self._connect_bottle(position, code)
+            except Exception as e:
+                ok = False
+                self.report_error("controller", "Belegung nicht gespeichert: %s" % e)
         self.client.publish(self.get_returnTopic(msg.topic), json.dumps(
-            {"positions": positions}, ensure_ascii=False, separators=(",", ":")))
+            {"position": position if type(position) is int else None, "ok": ok}), qos=1)
+        self._do_get_positions(msg)
+
+    @staticmethod
+    def _can_connect(position, code):
+        """A bottle can be on one position only: dosing looks for the first one with this code."""
+        here = drinks.available_ingredients
+        if type(position) is not int or not 1 <= position <= len(here) or not isinstance(code, str):
+            return False
+        return code == "" or (code in drinks.ingredients and code not in here[:position - 1] + here[position:])
+
+    def _connect_bottle(self, position, code):
+        here = list(drinks.available_ingredients)
+        old, here[position - 1] = here[position - 1], code
+        self.db.set_Servo(position, code)       # first: the statistics read there what is connected
+        drinks.set_positions(here)
+        drinks.set_alcohol(self.alcohol)
+        for changed in {old, code} - {""}:      # one is gone, the other one is a new bottle
+            self._set_empty(changed, False)
+        self._publish_bottles()                 # other drinks may need an empty bottle now
+        self.client.publish(self.TopicPrefix + mqttTopics.APITopics.get_drinks + "/return",
+                            self.available_drinks_as_JSON())
 
     def _load_empty(self):
         try:
@@ -649,6 +691,8 @@ class HectorController:
                 self._do_get_ingredients(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_positions:
                 self._do_get_positions(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_position:
+                self._do_set_position(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.bottle_refilled:
                 self._do_bottle_refilled(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_glass_check:
