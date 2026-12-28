@@ -9,13 +9,24 @@ die Nachrichten nur ins Log. Mit demselben Konto und im selben Raum hört Hector
 | Befehl | Wer | Wirkung |
 |---|---|---|
 | `!hilfe` | alle | Liste der Befehle |
-| `!status` | alle | geöffnet/gesperrt/aus, laufender Drink, fehlende Dienste, Laufzeit, Temperatur |
+| `!status` | alle | geöffnet/gesperrt/aus, laufender Drink, fehlende Dienste, Laufzeit, Temperatur, leere und gesperrte Flaschen, Text am Display, Version |
 | `!statistik` | alle | Drinks und Liter heute und insgesamt, die beliebtesten |
-| `!flaschen` | alle | geschätzte Füllstände, leere Flaschen |
+| `!flaschen` | alle | geschätzte Füllstände, leere und gesperrte Flaschen |
+| `!karte` | alle | Cocktails mit und ohne Alkohol, und welche gerade nicht gehen (mit der fehlenden Flasche) |
+| `!zuletzt`, `!fehler` | alle | die letzten fünf Drinks / Fehler mit Uhrzeit |
+| `!waage` | alle | was die Waage gerade wiegt; nicht während eines Drinks |
+| `!fahrplan` | alle | die nächsten fünf Talks |
+| `!alkohol` | alle | ob Alkohol gerade gesperrt ist |
 | `!sperren` / `!entsperren` | alle | dasselbe wie „Außer Betrieb“ in den Einstellungen am Display |
 | `!aus` / `!an` | alle | gesperrt, dazu Display schwarz, LEDs dunkel, Glocke stumm / alles zurück |
 | `!glocke`, `!update` | alle | einmal läuten / neue Version suchen und einspielen |
 | `!neustart`, dann `!neustart ja` | alle | Raspberry Pi neu starten, nicht während ein Drink entsteht |
+| `!leer Rum` / `!voll Rum` | alle | Flasche als leer melden / ist gewechselt (Füllstand wieder voll) |
+| `!licht rot` / `!licht aus` | alle | LEDs eine Minute lang in einer Farbe (rot, grün, blau, gelb, orange, pink, lila, türkis, weiß); nicht während eines Drinks |
+| `!abbrechen` | Moderatoren | den laufenden Drink stoppen, wie der rote Knopf am Display |
+| `!alkohol aus` / `!alkohol an` | Moderatoren | „Alkohol sperren“ aus den Einstellungen am Display |
+| `!flasche sperren Rum` / `!flasche frei Rum` | Moderatoren | Drinks mit dieser Flasche von der Karte nehmen / zurück, wie das Schloss in den Einstellungen |
+| `!text Hallo 40C3` / `!text aus` | Moderatoren | zehn Minuten lang im Leerlauf unten auf dem Display |
 
 Statt `!status` geht auch `Hector status`. Der Code steht in `utils/MatrixBot.py` (Thread im Statistikdienst).
 
@@ -25,6 +36,17 @@ Statt `!status` geht auch `Hector status`. Der Code steht in `utils/MatrixBot.py
   nur Personen mit mindestens Moderator-Rechten (Power-Level 50) und die Ersteller des Raums steuern. Der Bot fragt das
   dann vor jedem Befehl beim Homeserver ab; ohne Antwort lehnt er ab. Eine hohe Standard-Rolle für alle zählt nicht,
   nur namentlich eingetragene Personen.
+* **Nur für Moderatoren** (Power-Level ab 50 oder Ersteller des Raums), auch wenn sonst alle steuern dürfen: was den Drink
+  eines Gastes stoppt, Drinks von der Karte nimmt oder etwas aufs Display schreibt. `HECTOR_MATRIX_CONTROL=open` gibt auch
+  das allen im Raum.
+* **Flaschen** nennt man beim Namen oder Kürzel, der Anfang genügt, wenn er eindeutig ist („Wodka“ findet „Vodka“).
+* **`!text`** zeigt fremden Text öffentlich: höchstens 60 Zeichen in einer Zeile, keine Steuerzeichen, keine Adressen;
+  das Display schreibt ihn als Text, nie als HTML. Nach zehn Minuten nimmt ihn der Statistikdienst wieder weg
+  (`Hector9000/event/chat_text`, retained), `!status` zeigt ihn solange an.
+* **`!alkohol`** gehört dem Display (dort ist die Sperre gespeichert): der Bot fragt über `Hector9000/set_no_alcohol`
+  („1“, „0“, „?“) und sagt nur, was das Display auf `/return` bestätigt. Ebenso wartet er bei `!leer`, `!voll`,
+  `!flasche` und `!abbrechen` auf die Steuerung.
+* **Kein Befehl umgeht einen Schutz:** der Bot beantwortet nie die Fragen am Display („Ja, weiter“, „Trotzdem mixen“).
 * **Kein Ausschenken, Pumpen oder Reinigen aus dem Chat**: von dort sieht niemand, ob ein Glas oder eine Hand darunter ist.
 * **„Aus“ ist Bereitschaft.** Der Raspberry Pi läuft weiter, sonst könnte `!an` ihn nicht mehr erreichen. Am Display
   weckt eine Berührung für 30 Sekunden den Sperrbildschirm; in den Einstellungen lässt sich Hector dann auch dort einschalten.
@@ -92,7 +114,7 @@ dann gilt wieder `hector.env`. Der Haken „Fehler in den Matrix-Chat senden“ 
 | `HECTOR_MATRIX_ROOM` | – | Raum-ID |
 | `HECTOR_MATRIX_TOKEN` | – | Zugangstoken des Bots |
 | `HECTOR_NOTIFY_LEVEL` | `warning` | `info`, `warning`, `error`, `critical`: alles darunter wird nicht gesendet |
-| `HECTOR_MATRIX_CONTROL` | `all` | `moderators`: Steuerbefehle nur für Moderatoren und Ersteller des Raums |
+| `HECTOR_MATRIX_CONTROL` | `all` | `moderators`: alle Steuerbefehle nur für Moderatoren und Ersteller des Raums; `open`: auch die Moderatoren-Befehle für alle |
 | `HECTOR_MATRIX_MSGTYPE` | `m.text` | `m.notice` ist für Bots üblich und löst bei vielen Clients keine Benachrichtigung aus |
 
 Der Token wird weder geloggt noch im Admin-Dashboard angezeigt (`Notifier.status()` enthält ihn nie).
@@ -102,6 +124,8 @@ Der Token wird weder geloggt noch im Admin-Dashboard angezeigt (`Notifier.status
 | Meldung | Stufe | Wie oft |
 |---|---|---|
 | „Vodka ist leer (oder das Ventil klemmt)“, danach „Vodka ist wieder da“ | `error` | je einmal, auch nach einem Neustart nicht noch einmal (`StatsApp.bottles_changed()`, Quelle: `event/bottles` des Controllers), zusammen höchstens 24 pro Stunde |
+| „Becher bewegt oder hochgehoben bei Mojito: ich habe gestoppt und warte am Display auf ‚Ja, weiter‘“ | `warning` | einmal je Stopp und höchstens eine Meldung in 10 Minuten; die nächste sagt, wie oft es inzwischen passiert ist (`StatsApp.cup_moved()`) |
+| „… nicht mehr dosiert - der Becher ist voll, der Drink endet hier“ (Überlaufschutz) | `warning` | wie Dosierfehler |
 | Dosierfehler (Arm, Waage, Ventil, Hardware antwortet nicht), Dienst oder Prozess fehlt | `error` | gleiche Meldung höchstens einmal pro Stunde |
 | CPU ab 75 °C, SD-Karte ab 90 %, Arbeitsspeicher ab 92 % | `warning` (CPU ab 82 °C `critical`) | einmal pro Stunde, dann „wieder in Ordnung“ |
 | Unterspannung | `warning` | einmal am Tag; „wieder in Ordnung“ nach 6 Stunden ohne Einbruch |
@@ -127,5 +151,6 @@ Der Dosierfehler „Flasche leer oder Ventil klemmt?“ steht nur im Dashboard: 
 
 ## Erweitern
 
-Neue Befehle: ein Eintrag in `COMMANDS` und ein Zweig in `MatrixBot.answer()`; alles, was nicht in `PUBLIC` steht, verlangt
-mit `HECTOR_MATRIX_CONTROL=moderators` Moderator-Rechte. Weitere Ausgabewege (E-Mail, ntfy, …) brauchen nur ein Objekt mit `send(text, level, txn)`.
+Neue Befehle: ein Eintrag in `COMMANDS` (oder `ARGUMENTS`, wenn etwas dahinter stehen darf) und eine Methode
+`MatrixBot._<name>()`; alles, was nicht in `PUBLIC` steht, verlangt mit `HECTOR_MATRIX_CONTROL=moderators` Moderator-Rechte,
+was in `MODERATED` steht, immer (außer mit `open`). Weitere Ausgabewege (E-Mail, ntfy, …) brauchen nur ein Objekt mit `send(text, level, txn)`.

@@ -16,6 +16,7 @@
 #     Hector9000/event/service     retained: is Hector open, locked or switched off
 #     Hector9000/event/facts       retained, from the statistics: numbers for the idle screen
 #     Hector9000/event/talks       retained, from the statistics: next talks for the idle screen (utils/Schedule.py)
+#     Hector9000/event/chat_text   retained, from the statistics: a line a moderator wrote in the chat (see chat_text_event)
 #     Hector9000/get_stats         question of the display, answered on get_stats/return (see stats_answer)
 #     Hector9000/event/error       something went wrong (source, message)
 #     Hector9000/event/doom        the Doom easter egg was closed (seconds)
@@ -37,7 +38,12 @@ TOPIC_GLASS = PREFIX + "event/glass"
 TOPIC_SERVICE = PREFIX + "event/service"
 TOPIC_FACTS = PREFIX + "event/facts"
 TOPIC_TALKS = PREFIX + "event/talks"
+TOPIC_CHAT_TEXT = PREFIX + "event/chat_text"
 TOPIC_GET_STATS = PREFIX + "get_stats"
+# asked by the statistics (chat), answered on /return: by the display, the hardware and the controller
+TOPIC_NO_ALCOHOL = PREFIX + "set_no_alcohol"        # "1", "0" or "?": the display tells "1" or "0"
+TOPIC_SCALE = PREFIX + "Hardware/scale_readout"
+TOPIC_DRINKS = PREFIX + "get_drinks"
 TOPIC_ERROR = PREFIX + "event/error"
 TOPIC_DOOM = PREFIX + "event/doom"
 TOPIC_STATUS = PREFIX + "status/"
@@ -136,6 +142,12 @@ def service_event(state):
     """state: one of SERVICE_STATES, or None as long as nobody has ever decided: then the display tells
     what it had stored itself (before there was this event)."""
     return json.dumps({"state": state}, separators=(",", ":"))
+
+
+def chat_text_event(text, seconds):
+    """One line for the idle screen, shown for so many seconds at most. No text: an empty payload,
+    which also takes the retained one away."""
+    return json.dumps({"text": _text(text, 100), "s": int(seconds)}, ensure_ascii=False, separators=(",", ":")) if text else ""
 
 
 def facts_event(stats):

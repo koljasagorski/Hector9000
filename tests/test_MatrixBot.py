@@ -103,12 +103,28 @@ def app(server):
 
     def publish(topic, payload, retained=False):
         published.append((topic, payload, retained))
-        if topic == SS.TOPIC_SET_SERVICE and a.controller:          # the controller confirms
+        if not a.controller:
+            return
+        if topic == SS.TOPIC_SET_SERVICE:          # the controller confirms
             a.on_mqtt(Events.TOPIC_SERVICE, Events.service_event(payload).encode(), clock(), True)
+        if topic in (M.TOPIC_BOTTLE_EMPTY, M.TOPIC_BOTTLE_LOCK, "Hector9000/bottle_refilled"):
+            if topic == M.TOPIC_BOTTLE_LOCK:
+                order = json.loads(payload)
+                (a.bar["locked"].add if order["locked"] else a.bar["locked"].discard)(order["code"])
+            else:
+                (a.bar["empty"].add if topic == M.TOPIC_BOTTLE_EMPTY else a.bar["empty"].discard)(payload)
+            a.on_mqtt(Events.TOPIC_BOTTLES, Events.bottles_event(
+                a.bar["empty"], {2: ["Rum"]} if a.bar["empty"] | a.bar["locked"] else {}, a.bar["locked"]).encode(), clock(), True)
+        if topic == M.TOPIC_ABORT:
+            a.recorder.live = {"state": "idle"}
+        if topic in a.replies:                      # display, hardware
+            said = a.replies[topic](payload) if callable(a.replies[topic]) else a.replies[topic]
+            a.on_mqtt(topic + "/return", said.encode(), clock())
 
     a = SS.StatsApp(store, StatsRecorder(store), notifier, publish, "s3cret", clock=clock,
                     bottle_names=lambda: {"rum": "Rum", "gin": "Gin"})
     a.published, a.controller, a.service = published, True, "open"
+    a.bar, a.replies = {"empty": set(), "locked": set()}, {}
     return a
 
 
@@ -154,6 +170,33 @@ def test_only_what_is_meant_for_hector_is_a_command(text, command):
     (MOD, CREATE, {"users": [MOD]}, False)])
 def test_who_may_control(user, create, levels, allowed):
     assert M.may_control(user, create, levels) is allowed
+
+
+@pytest.mark.parametrize("text,found", [
+    ("!leer Rum", ("bottle_empty", "Rum")), ("!voll", ("bottle_full", "")), ("!Flasche sperren Weißer Rum", ("bottle_lock", "Weißer Rum")),
+    ("!flasche frei rum", ("bottle_unlock", "rum")), ("!flasche rum", ("bottle", "rum")),
+    ("hector text  Hallo   40C3!", ("text", "Hallo 40C3!")), ("!text", ("text", "")), ("!licht ROT", ("light", "ROT")),
+    ("!alkohol aus", ("alcohol_off", "")), ("!alkohol", ("alcohol", "")), ("!abbrechen!", ("abort", "")),
+    ("!karte", ("menu", "")), ("!status jetzt", ("", "")), ("!ausschenken Mojito", ("", "")), ("!pumpen 3", ("", ""))])
+def test_commands_with_something_behind_them(text, found):
+    assert M.split(text) == found
+
+
+@pytest.mark.parametrize("said,found", [
+    ("Rum", "rum"), ("rum.", "rum"), ("WODKA", "vodka"), ("vod", "vodka"), ("Weißer", "wrum"), ("wrum", "wrum"),
+    ("", None), ("Bier", None), ("v", None)])
+def test_which_bottle_is_meant(said, found):
+    names = {"rum": "Rum", "vodka": "Vodka", "wrum": "Weißer Rum", "vanille": "Vanillesirup"}
+    code, why = M.find_bottle(said, names)
+    assert code == found and (code or "Rum" in why)
+
+
+@pytest.mark.parametrize("said,text", [
+    ("Hallo 40C3", "Hallo 40C3"), ("  Hallo\n\t40C3 \u202e", "Hallo 40C3"), ("<b>Hi</b> <script>", "<b>Hi</b> <script>"),
+    ("x" * 61, None), ("", None), ("\u200b\u0007", None), ("geh auf https://x.y", None), ("www.evil.example", None),
+    ("evil.de gewinnt", None)])
+def test_text_for_the_display(said, text):
+    assert M.clean_text(said)[0] == text
 
 
 # ------------------------------------------------------------------- room --
@@ -320,3 +363,166 @@ def test_an_endless_answer_is_refused(server):
 @pytest.mark.parametrize("value,digits,text", [(1234.5, 1, "1.234,5"), (0, 0, "0"), (51.25, 1, "51,2")])
 def test_german_numbers(value, digits, text):
     assert M.number(value, digits) == text
+
+
+# ------------------------------------------------------------- more commands --
+MODERATED = ["abbrechen", "alkohol aus", "alkohol an", "flasche sperren Rum", "flasche frei Rum", "text Hallo"]
+
+
+@pytest.mark.parametrize("word", MODERATED)
+def test_guests_never_do_what_is_for_moderators(ask, app, word, monkeypatch):
+    monkeypatch.delenv("HECTOR_MATRIX_CONTROL", raising=False)
+    app.recorder.live = {"state": "dosing", "drink": "Mojito", "progress": 40}
+    assert ask("!" + word) == ["Das dürfen nur Moderatoren dieses Raums."]
+    assert app.published == [] and app.chat_text is None
+
+
+def test_open_lets_everybody_do_everything(ask, app, monkeypatch):
+    monkeypatch.setenv("HECTOR_MATRIX_CONTROL", "open")
+    assert "gesperrt" in ask("!flasche sperren Rum")[0] and app.locked == {"rum"}
+
+
+@pytest.mark.parametrize("word", ["leer Rum", "voll Rum", "licht rot"])
+def test_moderators_only_covers_the_new_commands(ask, app, word, monkeypatch):
+    monkeypatch.setenv("HECTOR_MATRIX_CONTROL", "moderators")
+    assert ask("!" + word) == ["Das dürfen nur Moderatoren dieses Raums."] and app.published == []
+
+
+def test_abort_only_stops_a_drink_that_is_made(ask, app):
+    assert ask("!abbrechen", MOD) == ["Ich mixe gerade nichts."] and app.published == []
+    app.recorder.live = {"state": "dosing", "drink": "Mojito", "progress": 40}
+    assert "Mojito ist abgebrochen" in ask("!stopp", MOD)[0]
+    assert app.published == [("Hector9000/abort", "1", False)]
+    app.controller, app.recorder.live = False, {"state": "dosing", "drink": "Mojito", "progress": 40}
+    assert "nicht bestätigt" in ask("!abbrechen", BOSS)[0]
+
+
+def test_bottles_empty_full_locked(ask, app):
+    app.store.refill_bottle("rum", app.clock() - 5, 700)
+    assert "als leer gemeldet" in ask("!leer rum")[0] and app.empty == {"rum"}
+    assert "schon" in ask("!leer Rum")[0]
+    assert "wieder voll" in ask("!voll Rum")[0] and app.empty == frozenset()
+    assert "gesperrt" in ask("!flasche sperren Rum", MOD)[0] and app.locked == {"rum"}
+    assert "schon gesperrt" in ask("!flasche sperren Rum", MOD)[0]
+    assert ask("!flaschen")[0].splitlines() == ["Gin: unbekannt", "Rum: ca. 700 ml von 700 ml, gesperrt 🔒"]
+    assert "Gesperrt: Rum" in ask("!status")[0]
+    assert "Gesperrt ist die Flasche aber noch" in ask("!voll rum")[0]
+    assert "wieder frei" in ask("!flasche frei Rum", BOSS)[0] and app.locked == frozenset()
+    assert [p[:2] for p in app.published] == [
+        ("Hector9000/bottle_empty", "rum"), ("Hector9000/bottle_refilled", "rum"),
+        ("Hector9000/bottle_lock", '{"code": "rum", "locked": true}'), ("Hector9000/bottle_refilled", "rum"),
+        ("Hector9000/bottle_lock", '{"code": "rum", "locked": false}')]
+    assert not any(p[2] for p in app.published)
+    assert {e["kind"] for e in app.store.recent_events(9)} == {"chat"}
+
+
+def test_unknown_bottles_and_a_silent_controller(ask, app):
+    assert "Angeschlossen: Gin, Rum" in ask("!leer Bier")[0] and "Welche Flasche" in ask("!voll")[0]
+    assert "!flasche sperren Rum" in ask("!flasche Rum")[0] and app.published == []
+    app.controller = False
+    assert "nicht bestätigt" in ask("!leer Gin")[0] and "nicht bestätigt" in ask("!flasche sperren Gin", MOD)[0]
+
+
+def test_alcohol_is_locked_by_the_display(ask, app):
+    assert "nicht geantwortet" in ask("!alkohol aus", MOD)[0] and "antwortet nicht" in ask("!alkohol")[0]
+    state = {"on": "0"}
+
+    def display(payload):
+        if payload in ("0", "1"):
+            state["on"] = payload
+        return state["on"]
+    app.replies[Events.TOPIC_NO_ALCOHOL] = display
+    assert "ist frei" in ask("!alkohol")[0]
+    assert "ist gesperrt" in ask("!alkohol aus", MOD)[0] and "ist gesperrt" in ask("!alkohol")[0]
+    assert "ist frei" in ask("!alkohol an", BOSS)[0]
+    assert [p[1] for p in app.published] == ["1", "?", "?", "1", "?", "0"]
+
+
+def test_text_on_the_display_goes_away_again(ask, app):
+    assert "zu lang" in ask("!text " + "x" * 70, MOD)[0] and "Adressen" in ask("!text mehr auf evil.de", MOD)[0]
+    assert "!text Hallo 40C3" in ask("!text", MOD)[0] and app.published == []
+    assert "Hallo <b>40C3</b>" in ask("!text Hallo  <b>40C3</b>\u202e", MOD)[0]
+    assert app.published == [(Events.TOPIC_CHAT_TEXT, '{"text":"Hallo <b>40C3</b>","s":600}', True)]
+    assert "Text am Display: Hallo" in ask("!status")[0]
+    app.clock.t += M.TEXT_S - 1
+    app.text_tick(app.clock())
+    assert app.chat_text
+    app.clock.t += 1
+    app.text_tick(app.clock())
+    assert app.chat_text is None and app.published[-1] == (Events.TOPIC_CHAT_TEXT, "", True)
+    ask("!text Hi", BOSS)
+    assert ask("!text aus", BOSS) == ["Der Text ist weg."] and app.published[-1] == (Events.TOPIC_CHAT_TEXT, "", True)
+
+
+def test_light(ask, app):
+    assert "Farben: rot" in ask("!licht")[0] and "Farben: rot" in ask("!licht kariert")[0] and app.published == []
+    assert "eine Minute lang rot" in ask("!licht Rot")[0]
+    assert ask("!licht aus") == ["Die LEDs machen wieder ihr Programm."]
+    assert app.published == [("Hector9000/LEDStrip/select", "#ff0000", False), ("Hector9000/LEDStrip/deselect", "1", False)]
+    app.recorder.live = {"state": "dosing", "drink": "x", "progress": 1}
+    assert "mixe gerade" in ask("!licht blau")[0]
+    app.recorder.live, app.service = {"state": "idle"}, "off"
+    assert "ausgeschaltet" in ask("!licht blau")[0] and len(app.published) == 2
+
+
+@pytest.mark.parametrize("answer,text", [("412.4", "412 g"), ("-0.3", "-0 g"), ("nan", "keinen Wert"), ("kaputt", "keinen Wert"),
+                                         (None, "antwortet nicht")])
+def test_scale(ask, app, answer, text):
+    if answer is not None:
+        app.replies[Events.TOPIC_SCALE] = answer
+    assert text in ask("!waage")[0]
+    app.recorder.live = {"state": "dosing", "drink": "x", "progress": 1}
+    assert "beschäftigt" in ask("!waage")[0] and len(app.published) == 1
+
+
+def test_menu(ask, app):
+    assert "antwortet gerade nicht" in ask("!karte")[0]
+    drinks = [{"name": "Mojito", "id": 1, "alcohol": True}, {"name": "Cuba Libre", "id": 2, "alcohol": True},
+              {"name": "Spezi", "id": 3, "alcohol": False}, {"id": 4}, "x"]
+    app.replies[Events.TOPIC_DRINKS] = json.dumps({"drinks": drinks})
+    assert ask("!karte")[0].splitlines() == ["Mit Alkohol: Mojito, Cuba Libre", "Ohne Alkohol: Spezi"]
+    ask("!leer Rum")
+    assert ask("!karte")[0].splitlines() == ["Mit Alkohol: Mojito", "Ohne Alkohol: Spezi", "Geht gerade nicht: Cuba Libre (Rum fehlt)"]
+    del app.replies[Events.TOPIC_DRINKS]            # busy with a drink: what the display was told last
+    before = len(app.published)
+    app.recorder.live = {"state": "dosing", "drink": "x", "progress": 1}
+    assert "Mojito" in ask("!karte")[0] and len(app.published) == before
+    app.replies[Events.TOPIC_DRINKS] = "{nonsense"
+    app.recorder.live = {"state": "idle"}
+    assert "antwortet gerade nicht" in ask("!karte")[0]
+
+
+def test_talks_recent_and_errors(ask, app):
+    assert "keine kommenden Talks" in ask("!fahrplan")[0]
+    assert "noch nichts" in ask("!zuletzt")[0] and "Keine Fehler" in ask("!fehler")[0]
+    now = app.clock()
+    talks = [{"start": now - 60, "room": "Saal 1", "title": "Vorbei"}, {"start": now + 600, "room": "Saal 1", "title": "Opening"},
+             {"start": "x", "title": "kaputt"}, None] + [{"start": now + 900 + n, "room": "Saal Z", "title": "T" * 200} for n in range(9)]
+    app.on_mqtt(Events.TOPIC_TALKS, json.dumps({"event": "40C3", "talks": talks}).encode(), now, True)
+    lines = ask("!fahrplan")[0].splitlines()
+    assert len(lines) == 5 and lines[0].endswith(" Saal 1: Opening") and lines[0][2] == ":" and len(lines[1]) < 100
+    app.on_mqtt(Events.TOPIC_DOSE, Events.dose_started(1, "Mojito", True, 300, [], now), now)
+    app.on_mqtt(Events.TOPIC_ERROR, Events.error_event("dosing", "Mojito: Arm klemmt", now=now), now)
+    assert "Mojito (läuft)" in ask("!zuletzt")[0] and "Arm klemmt" in ask("!fehler")[0]
+
+
+def test_a_moved_cup_is_told_once_and_never_floods(app, server):
+    sent = []
+    app.notifier.notify = lambda level, text, **more: sent.append((level, text, more)) or True
+
+    def cup(phase="cup", drink="Mojito", retained=False):
+        app.on_mqtt(Events.TOPIC_STEP, Events.step_event(phase, 1, drink, 3).encode(), app.clock(), retained)
+    cup("pour")
+    cup(retained=True)
+    assert sent == []
+    for _ in range(10):                 # repeated while the machine waits
+        cup()
+        app.clock.t += 4
+    assert len(sent) == 1 and sent[0][0] == "warning" and "Mojito" in sent[0][1] and sent[0][2]["untrusted"]
+    for _ in range(3):                  # the next guests do the same
+        app.clock.t += 60
+        cup()
+    assert len(sent) == 1
+    app.clock.t += SS.CUP_MESSAGES_S
+    cup(drink="x" * 300)
+    assert len(sent) == 2 and "noch 3-mal" in sent[1][1] and len(sent[1][1]) < 300
