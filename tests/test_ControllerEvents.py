@@ -816,8 +816,15 @@ def test_the_drink_waits_for_a_glass_and_starts_by_itself(controller):
     assert hector.calls.index("arm_out") > max(i for i, c in enumerate(hector.calls) if c == "glass_check")
 
 
-def test_go_anyway(controller):
-    hector = GlassHector("none", answers=[None, "go"])
+def test_go_does_nothing_without_a_glass(controller):
+    controller.GLASS_S = 0.05
+    hector = GlassHector("none", answers=["go"] * 100000)
+    assert order(controller, hector)[-1]["status"] == "aborted"
+    assert hector.dosed == [] and "glass_anyway" not in hector.calls
+
+
+def test_go_anyway_with_the_last_drink(controller):
+    hector = GlassHector("full", answers=[None, "go"])
     steps = order(controller, hector)
     assert steps[-1]["status"] == "ok" and "glass_anyway" in hector.calls and hector.waits == [True, False]
 

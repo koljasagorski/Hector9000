@@ -27,8 +27,9 @@ class Bar:
 def bar():
     """After the first drink of the day: Hector knows the empty platform."""
     b = Bar()
+    assert b.order(0) == "none"
     b.stands(6)
-    assert b.order(6) == "unknown"
+    assert b.order(6) == "ok"
     b.pour(40, 120)
     b.stands(165)
     b.stands(0)
@@ -41,13 +42,20 @@ def test_no_glass_and_every_glass(bar, cup):
     assert bar.order(cup) == "ok"
 
 
-def test_nothing_is_claimed_without_proof():
-    b = Bar()
-    b.stands(0, looks=500)
-    assert b.order(0) == "unknown"          # nobody has put anything on it yet: like before
-    b = Bar()
-    b.stands(30, looks=500)                 # a glass stands there since the start
-    assert b.order(30) == "unknown"
+def lift(b, *grams):
+    return [b.order(g) for g in grams]
+
+
+def test_a_cup_that_stands_there_since_the_start_must_be_lifted_once():
+    for looks in (0, 500):
+        b = Bar()
+        b.stands(30, looks=looks)
+        assert lift(b, 30, 30, 0, 0, 30) == ["none", "none", "none", "none", "ok"]
+        assert b.order(0) == "none"
+
+
+def test_one_strange_weight_teaches_nothing(bar):
+    assert lift(bar, 12, -300, 0) == ["ok", "none", "none"]
 
 
 def test_the_last_drink_is_still_there(bar):
@@ -71,13 +79,20 @@ def test_an_empty_glass_after_a_drink_that_nobody_saw_leaving(bar):
     assert bar.order(300) == "ok"
 
 
-def test_a_quick_change_is_not_taken_for_the_empty_platform():
-    b = Bar()
-    assert b.order(12) == "unknown"
-    b.pour(160)
-    b.stands(172)
-    b.stands(12.5)                          # same kind of glass, the empty platform was never seen
-    assert b.order(12.5) == "unknown"
+def test_a_quick_change_to_a_lighter_cup_asks_and_then_goes_on(bar):
+    assert bar.order(45) == "ok"
+    bar.pour(160)
+    bar.stands(205)
+    bar.stands(12)                          # between two looks: taken for the empty platform
+    assert lift(bar, 12, 0, 0, 12) == ["none", "none", "none", "ok"]
+
+
+def test_syrup_on_the_platform_is_no_cup(bar):
+    assert bar.order(45) == "ok"
+    bar.pour(160)
+    bar.stands(205)
+    bar.stands(15)                          # the cup is gone, a puddle stays
+    assert bar.order(15) == "none" and bar.order(60) == "ok"
 
 
 def test_slow_drift_is_no_glass_and_no_loss(bar):
@@ -86,29 +101,24 @@ def test_slow_drift_is_no_glass_and_no_loss(bar):
     assert bar.order(-20) == "none" and bar.order(-14) == "ok"
 
 
-def test_drift_since_the_start_teaches_nothing():
-    b = Bar()
-    for i in range(400):
-        b.stands(30 - 0.05 * i)             # a glass, while the electronics warm up
-    assert b.order(10) == "unknown"
+def test_pouring_needs_a_cup(bar):
+    watch = bar.watch
+    assert watch.gone(EMPTY) and watch.gone(EMPTY, start=True) and not watch.gone(EMPTY + 5)
+    fresh = GlassWatch()
+    assert not fresh.gone(EMPTY)            # nothing known in the middle of an ingredient ...
+    assert fresh.gone(EMPTY + 40, start=True)       # ... but none is started
+    assert fresh.gone(EMPTY, start=True) and not fresh.gone(EMPTY + 40, start=True)
 
 
-def test_after_half_an_hour_without_the_empty_platform_it_is_forgotten(bar):
+def test_after_half_an_hour_with_a_cup_it_must_be_lifted(bar):
     bar.stands(12, looks=1000)
-    assert bar.order(0) == "unknown" and bar.order(12) == "unknown"
-    bar.stands(12)
-    bar.stands(7)                           # syrup on the platform: this is the new "empty"
-    assert bar.order(7) == "none" and bar.order(12) == "ok"
+    assert lift(bar, 12, 0, 0, 12) == ["none", "none", "none", "ok"]
 
 
-def test_go_anyway_makes_it_learn_again(bar):
+def test_go_anyway_does_not_help_without_a_glass(bar):
     assert bar.order(3) == "none"
     bar.watch.anyway()
-    assert bar.order(3) == "unknown"        # no second false alarm
-    bar.pour(160)
-    bar.stands(163)
-    bar.stands(-5)
-    assert bar.order(-5) == "none" and bar.order(3) == "ok"
+    assert bar.order(3) == "none" and bar.watch.gone(EMPTY, start=True)
 
 
 def test_go_anyway_with_the_last_drink_keeps_the_empty_platform(bar):
