@@ -51,6 +51,11 @@ class HectorHardware(api.HectorAPI):
 
     # closing a valve: how long to go on when the I2C bus is disturbed, pause before the next try
     CLOSE_S, CLOSE_PAUSE_S = 1.0, 0.03
+    # The scale is slow (0.5 s for one weight) and the hose runs on: the pump has to stop before the amount is
+    # reached. So long after the end the scale looks once more; what was too much is the "lead" of the next time.
+    SETTLE_S = 0.3
+    LEAD_G = (-5, 25)           # limits of the lead: one odd weight must not spoil the next drinks
+    ODD_G = 40                  # further from the amount than this: that was the cup, not the hose
 
     def __init__(self, cfg):
 
@@ -64,6 +69,8 @@ class HectorHardware(api.HectorAPI):
         self._aborted = threading.Event()   # latch: nothing is poured until clear_abort()
         self.open_valves = []               # every valve that is not known to be closed
         self.cup = CupWatch()
+        self.lead = {}                      # valve: grams that still arrive after the stop, learned
+        self.flow = {}                      # valve: grams per second the last time
         GPIO.setmode(GPIO.BOARD)
 
         # setup air pump (GPIO)
@@ -192,6 +199,18 @@ class HectorHardware(api.HectorAPI):
         a, b = (self.hx.read_average(3) / self.hx.REFERENCE_UNIT for _ in range(2))
         return (a + b) / 2 if abs(a - b) <= self.STEADY_G else None
 
+    def scale_raw(self):
+        """What the chip counts, for the calibration. None while something moves."""
+        a, b = (self.hx.read_average(5) for _ in range(2))
+        return (a + b) / 2 if abs(a - b) <= self.STEADY_G * abs(self.hx.REFERENCE_UNIT) else None
+
+    def set_scale_ref(self, ref):
+        """ref: counts per gram. Every weight known so far is worthless now."""
+        self.hx.set_reference_unit(ref)
+        self.cup.forget()
+        self.lead.clear()
+        self.flow.clear()
+
     def scale_tare(self):
         log("scale tare")
         self.hx.tare()
@@ -280,6 +299,19 @@ class HectorHardware(api.HectorAPI):
     def new_cup(self):
         self.cup.forget()
 
+    @staticmethod
+    def _known(learned, index, default):
+        """A bottle that was not used yet gets what the others have in common."""
+        others = learned.values()
+        return learned.get(index, sum(others) / len(others) if others else default)
+
+    def _lead(self, index, amount):
+        return min(self._known(self.lead, index, 0), amount / 2)
+
+    def _learn(self, index, amount, ml):
+        lead = self._lead(index, amount) + (ml - amount) * (0.5 if index in self.lead else 1)
+        self.lead[index] = min(max(lead, self.LEAD_G[0]), self.LEAD_G[1])
+
     def valve_dose(self, index, amount, timeout=30, cback=None, jump=0):
         """See HectorAPI. Whatever happens, the pump is off and the valve closed afterwards."""
         log("dose channel %d, amount %d" % (index, amount))
@@ -306,7 +338,10 @@ class HectorHardware(api.HectorAPI):
                 last_over = False
                 last: float = sr
                 t_last = t0
+                goal = amount - self._lead(index, amount)
+                before = max(0, sr - zero), (t0 + monotonic()) / 2      # the last weight and when that was
                 while not moved and not self._aborted.is_set():
+                    t_read = monotonic()
                     sr = self.scale_readout()
                     if jump and self.cup.see(tare_g + sr, monotonic(), jump):
                         moved = True
@@ -320,6 +355,24 @@ class HectorHardware(api.HectorAPI):
                         first_s = now - t0
                     if cback:
                         cback(ml, now - t0)
+                    # the weight is as old as the middle of the readout; until the next one is there it is too late
+                    t_ml = (t_read + now) / 2
+                    if ml >= api.FIRST_G:
+                        flow = (ml - before[0]) / max(0.01, t_ml - before[1])
+                        if before[0] >= api.FIRST_G:
+                            if 0 < flow <= CupWatch.FLOW_G_S:
+                                self.flow[index] = flow
+                        else:           # it has just begun: a small amount is over before the second weight
+                            flow = self._known(self.flow, index, flow)
+                        if 0 < flow <= CupWatch.FLOW_G_S:       # else a wrong reading or the cup: wait for the next
+                            left_s = t_ml + (goal - ml) / flow - monotonic()
+                            if left_s < now - t_read + 0.1:
+                                self._aborted.wait(max(0, left_s))
+                                if not self._aborted.is_set():
+                                    log("dosing complete")
+                                    result, ml = "ok", amount
+                                break
+                    before = ml, t_ml
                     if ml > amount:
                         if last_over:
                             log("dosing complete")
@@ -338,6 +391,15 @@ class HectorHardware(api.HectorAPI):
                         result = "timeout"
                         break
                     self._aborted.wait(0.1)
+                if result == "ok":
+                    self.pour_stop()
+                    self._aborted.wait(self.SETTLE_S)
+                    sr = self.scale_readout()
+                    if abs(sr - zero - amount) <= self.ODD_G:
+                        ml = sr - zero
+                        self._learn(index, amount, ml)
+                        if jump:        # so that the next ingredient does not take the rest for a jump
+                            self.cup.see(tare_g + sr, monotonic(), jump)
                 if self._aborted.is_set() and not moved and result == "error":
                     ml = self.scale_readout() - zero    # the valve is closed already: what has arrived in the glass?
             if moved:       # ml: what was there before the jump, the weight now says nothing about it

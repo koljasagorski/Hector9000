@@ -167,6 +167,49 @@ def test_a_normal_dose_is_measured_and_leaves_everything_closed(rig, hw):
     assert len(seen) >= 2 and seen == sorted(seen)
 
 
+class SlowScale(Scale):
+    """Like the real one: a weight takes 0.5 s and is the one of the middle of that time."""
+
+    def get_weight(self, times):
+        time.sleep(0.25)
+        weight = self.rig.weight()
+        time.sleep(0.25)
+        return weight
+
+    def tare(self):
+        self.rig.ml = 0.0
+
+
+def test_the_pump_stops_before_the_amount_is_reached(rig, hw):
+    rig.ml_per_s, hw.hx = 10.0, SlowScale(rig)
+    stop, hose = hw.pour_stop, 6.0
+
+    def runs_on():
+        if rig.pump:
+            rig.ml += hose
+        stop()
+    hw.pour_stop = runs_on
+    for index, amount, limit in ((3, 60, 12), (3, 60, 5), (4, 20, 5), (4, 20, 4)):   # the first time it learns
+        res = hw.valve_dose(index, amount)
+        assert res["ok"] and abs(rig.ml - amount) <= limit and abs(res["ml"] - rig.ml) <= 1
+
+
+def test_the_calibration_of_the_scale(server, monkeypatch):
+    refs = []
+    monkeypatch.setattr(server.hector, "set_scale_ref", refs.append, raising=False)
+    old = server.glass
+    for payload in (b"what", b"nan", b"0", b"-1100", b"1e9"):
+        server.on_message(Client(), None, Msg("Hardware/scale_ref", payload))
+    assert refs == [] and server.glass is old
+    server.on_message(Client(), None, Msg("Hardware/scale_ref", b"1100.50"))
+    assert refs == [1100.5] and server.glass is not old
+    for raw, answer in ((123456.0, 123456.0), (None, "nan")):
+        monkeypatch.setattr(server.hector, "scale_raw", lambda: raw, raising=False)
+        main = Client()
+        server.on_message(main, None, Msg("Hardware/scale_raw", b"true"))
+        assert main.sent[-1][:2] == ("scale_raw/return", answer)
+
+
 def test_an_empty_bottle_and_a_missing_arm_are_not_ok(rig, hw):
     rig.ml_per_s = 0.0
     res = hw.valve_dose(3, 40, timeout=0.3)

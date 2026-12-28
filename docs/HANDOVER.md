@@ -218,6 +218,17 @@ Ergebnis `jump`. Eine Messung dauert etwa 0,6 s, so lange kann es bis zum Stopp 
 * Nicht erkennbar: ein Becher, der schon vor der ersten Zutat (während der Arm ausfährt) verschwindet, und einer, der verrutscht, ohne dass sich das Gewicht ändert.
 * Nur simuliert geprüft: ob die echte Plattform beim Pumpen ruhig genug für 20 g ist.
 
+### Füllmenge: Eichung und rechtzeitiger Stopp (2026-12-28)
+
+Anlass: Becher mit fast 0,4 l bei 200-ml-Rezepten.
+
+* **Eichung am Display** (Einstellungen → „Waage eichen“): `Hector9000/scale_calibrate` mit `empty` (nichts auf der Waage), dann mit den Gramm (100 bis 2000), die
+  dort stehen. Antwort auf `/return`: `step` = `empty`, `done` (`shown`: was die Waage vorher angezeigt hätte) oder `failed` (`reason`). Der Wert steht als `scale_ref`
+  in `h9k.db`, gilt vor `hx711.ref` und geht retained auf `Hardware/scale_ref` an den Server. Erlaubt ist ein Viertel bis das Vierfache von `hx711.ref`.
+* **Stopp:** `valve_dose` rechnet aus dem Fluss aus, wann die Menge erreicht ist, und stoppt die Pumpe dann, statt zwei Messungen darüber abzuwarten. Danach misst sie einmal
+  nach (0,3 s nach dem Schließen) und merkt sich je Ventil den Nachlauf und den Fluss, nur bis zum Neustart des Dienstes. Das Ist in der Statistik enthält den Nachlauf jetzt.
+* Nur simuliert geprüft (5 bis 30 ml/s).
+
 ### Zutaten und Positionen (Stand 2026-12-26)
 
 Angeschlossen: 1 Grenadine, 2 Rum, 3 Wodka, 4 Gin, 5 Tequila, 7 Zitronensaft, 8 Tonic, 9 Mate, 10 Ginger Ale, 12 Orangensaft. **6 und 11 sind leer.**
