@@ -70,6 +70,7 @@ class HectorController:
     scale_ref = None        # None: never calibrated here, HectorConfig counts
     scale_empty = None
     service = None          # Events.SERVICE_STATES, None: never decided
+    locked = frozenset()    # codes of the bottles that the team does not want to be used
     empty = frozenset()     # codes of the bottles from which nothing came, until they are changed
 
     @staticmethod
@@ -89,6 +90,7 @@ class HectorController:
         self.LED = True
         self.db = db.Database()
         self.empty = self._load_empty()
+        self.locked = self._load_empty("locked")
         self.glass_on = self._load_glass()
         self.cup_stop = self._load_cup_stop()
         self.scale_ref = self._load_scale_ref()
@@ -231,15 +233,16 @@ class HectorController:
         drinks.set_alcohol(self.alcohol)
         for changed in {old, code} - {""}:      # one is gone, the other one is a new bottle
             self._set_empty(changed, False)
+            self._set_locked(changed, False)
         self._publish_bottles()                 # other drinks may need an empty bottle now
         self.client.publish(self.TopicPrefix + mqttTopics.APITopics.get_drinks + "/return",
                             self.available_drinks_as_JSON())
 
-    def _load_empty(self):
+    def _load_empty(self, setting="empty"):
         try:
-            return frozenset(map(str, json.loads(self.db.load_Setting("empty", "[]"))))
+            return frozenset(map(str, json.loads(self.db.load_Setting(setting, "[]"))))
         except Exception as e:
-            warning("empty bottles not loaded: %s" % e)
+            warning("%s bottles not loaded: %s" % (setting, e))
             return frozenset()
 
     def _load_glass(self):
@@ -490,10 +493,10 @@ class HectorController:
         """Retained: a display that starts later knows at once which drinks cannot be made."""
         missing = {}
         for number, drink in drinks.on_menu():
-            codes = [step[1] for step in drink["recipe"] if step[0] == "ingr" and step[1] in self.empty]
+            codes = [step[1] for step in drink["recipe"] if step[0] == "ingr" and step[1] in self.empty | self.locked]
             if codes:
                 missing[number] = [drinks.ingredients[code][0] for code in dict.fromkeys(codes)]
-        self._publish_event(Events.TOPIC_BOTTLES, Events.bottles_event(self.empty, missing), retain=True)
+        self._publish_event(Events.TOPIC_BOTTLES, Events.bottles_event(self.empty, missing, self.locked), retain=True)
 
     def _set_empty(self, code, empty):
         """Hector has no level sensor: a bottle is empty when the scale saw nothing (more) come out of it."""
@@ -513,6 +516,29 @@ class HectorController:
             return
         self._set_empty(code, False)
         self._publish_event(Events.TOPIC_REFILLED, Events.refilled_event(code))
+
+    def _set_locked(self, code, locked):
+        if (code in self.locked) == locked:
+            return
+        self.locked = self.locked | {code} if locked else self.locked - {code}
+        try:
+            self.db.save_Setting("locked", json.dumps(sorted(self.locked)))
+        except Exception as e:      # it counts until the next start
+            self.report_error("controller", "Gesperrte Flaschen nicht gespeichert: %s" % e)
+        self._publish_bottles()
+
+    def _do_bottle_lock(self, msg):
+        """Like empty for the guests, but nobody is told to change the bottle and its level stays."""
+        try:
+            data = json.loads(msg.payload.decode("utf-8"))
+            code, locked = data["code"], data["locked"]
+        except (ValueError, KeyError, TypeError) as e:
+            warning("bottle_lock not understood: %s" % e)
+            return
+        if getattr(msg, "retain", False) or type(locked) is not bool or not code or code not in drinks.available_ingredients:
+            warning("ignored bottle_lock")
+            return
+        self._set_locked(code, locked)
 
     def _do_bottle_empty(self, msg):
         """The team sees it before a guest has to wait for a drink that cannot come."""
@@ -583,6 +609,11 @@ class HectorController:
             warning("ignored doseDrink: Hector is " + self.service)
             self._publish_event(Events.TOPIC_STEP, Events.step_event(
                 "end", drinkid, drinks.by_number(drinkid)["name"], 0, status="aborted"))
+            return
+        drink = dict(drinks.on_menu()).get(drinkid)
+        if drink and any(step[0] == "ingr" and step[1] in self.locked for step in drink["recipe"]):
+            warning("ignored doseDrink: a bottle for %s is locked" % drink["name"])     # a display with an old list
+            self._publish_event(Events.TOPIC_STEP, Events.step_event("end", drinkid, drink["name"], 0, status="aborted"))
             return
         started = time.time()
         failed = []
@@ -813,6 +844,8 @@ class HectorController:
                 self._do_set_position(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.bottle_refilled:
                 self._do_bottle_refilled(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.bottle_lock:
+                self._do_bottle_lock(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.bottle_empty:
                 self._do_bottle_empty(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_glass_check:

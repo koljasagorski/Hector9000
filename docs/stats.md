@@ -191,7 +191,8 @@ Hector hat keinen Füllstandssensor. Kommt aus einer Flasche bis zum Zeitlimit n
 `{"empty":["rum"],"drinks":{"3":["Rum"]}}`, also Getränk-Nummer und was ihm fehlt. Das Display streicht diese Getränke durch. Der geschätzte
 Füllstand streicht absichtlich nichts: er hängt an der eingetragenen Flaschengröße. `Hector9000/bottle_refilled` mit dem Kürzel der Zutat
 (Knopf „Aufgefüllt“ am Display oder im Dashboard) hebt es auf und setzt über `event/refilled` den Füllstand zurück. Es endet auch von selbst,
-wenn die Zutat wieder ganz dosiert wurde. `Hector9000/bottle_empty` mit dem Kürzel
+wenn die Zutat wieder ganz dosiert wurde. `Hector9000/bottle_lock` (`{"code": "rum", "locked": true}`, Schloss am Display) sperrt eine Flasche:
+Drinks damit fallen aus wie bei „leer“, aber ohne Chat-Meldung und ohne den Füllstand zu ändern. `Hector9000/bottle_empty` mit dem Kürzel
 (Knopf „Leer“ am Display unter „Flaschen & Wartung“) meldet eine Flasche von Hand als leer, bevor ein Gast darauf warten muss. Ein klemmendes Ventil sieht genauso aus wie eine leere Flasche.
 
 `Hector9000/event/facts` (retained, alle 2 Minuten) enthält die Zahlen für den Bildschirmschoner: `today`, `today_ml`, `total`, `favorite`.

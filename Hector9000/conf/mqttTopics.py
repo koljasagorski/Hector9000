@@ -17,6 +17,7 @@ class APITopics:
     save_own_drink = "save_own_drink"       # {"name", "ingredients": [{"code", "ml"}]}, with "id": change it
     delete_own_drink = "delete_own_drink"   # {"id"}
     bottle_refilled = "bottle_refilled"   # code of the ingredient: the empty bottle was changed
+    bottle_lock = "bottle_lock"           # {"code", "locked": true or false}: no drinks with this bottle, it is not empty
     bottle_empty = "bottle_empty"         # code of the ingredient: the team sees that the bottle is empty
     light_on = "light_on"
     light_off = "light_off"
