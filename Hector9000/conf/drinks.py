@@ -7,7 +7,7 @@
 # connected (table Servos in h9k.db) is on the menu. So a substitute goes away by itself when the
 # real ingredient is back.
 #
-# Every recipe is 200 ml together, for a 400 ml cup: the proportions of the published recipe (without
+# Every recipe starts from 200 ml together, for a 400 ml cup: the proportions of the published recipe (without
 # ice), then 10 % less alcohol, and the rest in its own proportions fills it up.
 #   Kyjiw Mule, Tequila Sunrise, Monkey Gland, Margarita: IBA
 #   Gin & Tonic 1:3, Screwdriver and Horny Bull 2:5, Tschunk 4 cl rum to 20 cl mate, Gin and Sin: Difford's,
@@ -16,6 +16,9 @@
 # Margarita, Gin and Sin and Monkey Gland are short drinks: their proportions would give 77 to 106 ml of
 # spirit in 200 ml. They keep the 18, 32 and 27 ml of the long version, sour and grenadine as in the
 # published recipe, orange juice fills it up.
+# From these 200 ml: another 10 % less alcohol in Gin & Tonic, Screwdriver, Tequila Sunrise, Tschunk,
+# Caipirinha and Horny Bull, then 15 % less orange juice, ginger ale (or beer) and mate in every drink.
+# Nothing makes up for it, so a drink has 172 to 196 ml.
 import webcolors
 
 from Hector9000.conf import database as DB
@@ -26,7 +29,7 @@ drink_list = [
         "recipe": [
             ("ingr", "vodka", 46),
             ("ingr", "lime", 12),
-            ("ingr", "gibe", 142)
+            ("ingr", "gibe", 121)
         ]
     }, {
         "name": "Kyjiw Mule",            # without ginger beer and lime
@@ -34,7 +37,7 @@ drink_list = [
         "recipe": [
             ("ingr", "vodka", 46),
             ("ingr", "lemon", 12),
-            ("ingr", "gga", 142)
+            ("ingr", "gga", 121)
         ]
     }, {
         "name": "Kyjiw Mule",            # without anything sour: pineapple instead, more of it
@@ -42,28 +45,28 @@ drink_list = [
         "recipe": [
             ("ingr", "vodka", 46),
             ("ingr", "pine", 35),
-            ("ingr", "gga", 119)
+            ("ingr", "gga", 101)
         ]
     }, {
         "name": "Gin & Tonic",
         "color": "#60A0FF",
         "recipe": [
-            ("ingr", "gin", 45),
+            ("ingr", "gin", 41),
             ("ingr", "tonic", 155),
         ]
     }, {
         "name": "Screwdriver",
         "color": "#FF7000",
         "recipe": [
-            ("ingr", "vodka", 51),
-            ("ingr", "oj", 149),
+            ("ingr", "vodka", 46),
+            ("ingr", "oj", 127),
             ("stir", True),
         ]
     }, {
         "name": "Virgin Sunrise",
         "color": "#FF5010",
         "recipe": [
-            ("ingr", "oj", 185),
+            ("ingr", "oj", 157),
             ("ingr", "gren", 15),
             ("umb", True),
         ]
@@ -72,9 +75,9 @@ drink_list = [
         "color": "#FF2000",
         "recipe": [
             ("ping", True),
-            ("ingr", "tequila", 54),
+            ("ingr", "tequila", 49),
             ("ping", True),
-            ("ingr", "oj", 125),
+            ("ingr", "oj", 106),
             ("shake", True),
             ("ingr", "gren", 21),
             ("umb", True),
@@ -84,15 +87,15 @@ drink_list = [
         "name": "Tschunk",
         "color": "#FF9000",
         "recipe": [
-            ("ingr", "rum", 30),
-            ("ingr", "mate", 170)
+            ("ingr", "rum", 27),
+            ("ingr", "mate", 145)
         ]
     }, {
         "name": "Caipirinha",
         "color": "#20FF20",
         "recipe": [
-            ("ingr", "rum", 45),
-            ("ingr", "gga", 155)
+            ("ingr", "rum", 41),
+            ("ingr", "gga", 132)
         ]
     }, {
         "name": "Gin and Sin",
@@ -101,7 +104,7 @@ drink_list = [
             ("ingr", "gin", 32),
             ("ingr", "lime", 27),
             ("ingr", "gren", 14),
-            ("ingr", "oj", 127)
+            ("ingr", "oj", 108)
         ]
     }, {
         "name": "Gin and Sin",          # without lime
@@ -110,7 +113,7 @@ drink_list = [
             ("ingr", "gin", 32),
             ("ingr", "lemon", 27),
             ("ingr", "gren", 14),
-            ("ingr", "oj", 127)
+            ("ingr", "oj", 108)
         ]
     }, {
         "name": "Gin and Sin",          # without lime and lemon
@@ -119,21 +122,21 @@ drink_list = [
             ("ingr", "gin", 32),
             ("ingr", "pine", 55),
             ("ingr", "gren", 14),
-            ("ingr", "oj", 99)
+            ("ingr", "oj", 84)
         ]
     }, {
         "name": "Horny Bull",
         "color": "#FFD800",
         "recipe": [
-            ("ingr", "tequila", 51),
-            ("ingr", "oj", 149)
+            ("ingr", "tequila", 46),
+            ("ingr", "oj", 127)
         ]
     }, {
         "name": "Monkey Gland",
         "color": "#FF5A46",
         "recipe": [
             ("ingr", "gin", 27),
-            ("ingr", "oj", 144),
+            ("ingr", "oj", 122),
             ("ingr", "gren", 29)
         ]
     }, {
@@ -142,7 +145,7 @@ drink_list = [
         "recipe": [
             ("ingr", "tequila", 18),
             ("ingr", "lime", 35),
-            ("ingr", "oj", 147)
+            ("ingr", "oj", 125)
         ]
     }, {
         "name": "Margarita",            # without lime
@@ -150,7 +153,7 @@ drink_list = [
         "recipe": [
             ("ingr", "tequila", 18),
             ("ingr", "lemon", 35),
-            ("ingr", "oj", 147)
+            ("ingr", "oj", 125)
         ]
     }, {
         "name": "Margarita",            # without lime and lemon
@@ -158,20 +161,20 @@ drink_list = [
         "recipe": [
             ("ingr", "tequila", 18),
             ("ingr", "pine", 60),
-            ("ingr", "oj", 122)
+            ("ingr", "oj", 104)
         ]
     }, {
         "name": "Shirley Temple",
         "color": "#FF1080",
         "recipe": [
-            ("ingr", "gga", 167),
+            ("ingr", "gga", 142),
             ("ingr", "gren", 33)
         ]
     }, {
         "name": "Raspberry Zero",
         "color": "#FF0060",
         "recipe": [
-            ("ingr", "oj", 133),
+            ("ingr", "oj", 113),
             ("ingr", "pine", 50),
             ("ingr", "gren", 17)
         ]
@@ -179,7 +182,7 @@ drink_list = [
         "name": "Raspberry Zero",       # without pineapple juice
         "color": "#FF0060",
         "recipe": [
-            ("ingr", "oj", 163),
+            ("ingr", "oj", 139),
             ("ingr", "lemon", 20),
             ("ingr", "gren", 17)
         ]
@@ -187,7 +190,7 @@ drink_list = [
         "name": "Raspberry Pi",
         "color": "#E0004D",
         "recipe": [
-            ("ingr", "oj", 118),
+            ("ingr", "oj", 100),
             ("ingr", "pine", 50),
             ("ingr", "gren", 17),
             ("ingr", "vodka", 15)
@@ -196,7 +199,7 @@ drink_list = [
         "name": "Raspberry Pi",         # without pineapple juice
         "color": "#E0004D",
         "recipe": [
-            ("ingr", "oj", 148),
+            ("ingr", "oj", 126),
             ("ingr", "lemon", 20),
             ("ingr", "gren", 17),
             ("ingr", "vodka", 15)
