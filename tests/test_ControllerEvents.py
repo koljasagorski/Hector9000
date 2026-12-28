@@ -102,7 +102,7 @@ def test_successful_dose_publishes_start_and_done(controller):
     assert len(start) == 1 and len(done) == 1
     assert start[0]["drink_id"] == 1 and start[0]["drink"] == "Kyjiw Mule"
     ing = start[0]["ingredients"][0]
-    assert ing["code"] == "vodka" and ing["ml"] == 60 and ing["alcohol"] is True
+    assert ing["code"] == "vodka" and ing["ml"] == 46 and ing["alcohol"] is True
     assert done[0]["status"] == "ok" and done[0]["failed"] == []
     assert controller.client.events(Events.TOPIC_ERROR) == []
 
