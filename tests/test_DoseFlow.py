@@ -164,7 +164,7 @@ def test_an_empty_bottle_waits_for_people(hector):
         assert hector.done(20)["status"] == "ok"
         first = [s for s in hector.steps("poured") if s["step"] == 1]
         assert [s["result"] for s in first] == ["timeout", "ok"] and sum(s["poured_ml"] for s in first) == ML[0]
-        assert json.loads(hector.all("event/bottles")[-1]) == {"empty": [], "drinks": {}}
+        assert json.loads(hector.all("event/bottles")[-1]) == {"empty": [], "locked": [], "drinks": {}}
         assert len(hector.all("event/refilled")) == 1
 
         open(empty, "w").close()
