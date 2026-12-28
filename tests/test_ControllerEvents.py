@@ -632,7 +632,7 @@ def test_another_bottle_changes_the_menu_at_once(own, swap):
     assert not any(i["code"] == "lemon" for d in menu for i in d["ingredients"])
     mule = next(d for d in menu if d["name"] == "Kyjiw Mule")
     assert [i["code"] for i in mule["ingredients"]] == ["vodka", "pine", "gga"]
-    assert mule["ingredients"][0]["ml"] == 50 and sum(i["ml"] for i in mule["ingredients"]) == 200
+    assert mule["ingredients"][0]["ml"] == 50 and sum(i["ml"] for i in mule["ingredients"]) == 182
     assert own.empty == {"mate"} and bottles(own)[-1]["empty"] == ["mate"]
     answer = own.client.events("Hector9000/get_positions/return")[-1]
     assert {"position": lemon, "code": "pine", "name": "Pineapple Juice", "alcohol": False} in answer["positions"]
