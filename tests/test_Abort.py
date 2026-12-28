@@ -269,6 +269,34 @@ def test_a_jump_of_the_weight_stops_the_liquid(rig, hw, cup, grams):
     assert hw.valve_dose(4, 20, jump=20)["ok"]              # confirmed: whatever stands there now is fine
 
 
+def test_the_cup_never_runs_over(rig, hw, cup):
+    cup.cup, hw.FULL_G = 20.0, 100
+    results = [hw.valve_dose(index, 40, jump=20) for index in (3, 4, 5, 6)]
+    assert [r["result"] for r in results] == ["ok", "ok", "full", "full"] and rig.dry
+    assert 90 <= rig.ml <= 104 and results[3]["ml"] == 0 and not results[2]["ok"]
+    rig.ml = 0.0
+    hw.new_cup()                                            # the next drink
+    assert hw.valve_dose(3, 40, jump=20)["ok"]
+    cup.cup = 300.0                                         # another, heavy glass: a jump, and people said "go on"
+    assert hw.valve_dose(4, 40, jump=20)["result"] == "jump"
+    assert [hw.valve_dose(4, 40, jump=20)["result"] for _ in range(2)] == ["ok", "full"] and rig.ml < 110
+
+
+def test_a_pump_that_runs_too_long_stops_without_the_scale(rig, hw, cup):
+    assert hw.valve_dose(3, 30)["ok"] and 20 < hw.flow[3] < 40
+    hw.SLOW_S, real = 0.5, cup.get_weight
+    cup.get_weight = lambda times: real(times) / 10         # the scale sees a tenth
+    before = rig.ml
+    res = hw.valve_dose(3, 30)
+    assert res["result"] == "timeout" and rig.dry and rig.ml - before < 110
+    hw.DRINK_S = 0.2
+    assert hw.valve_dose(4, 300)["result"] == "full" and rig.dry
+    hw.new_cup()
+    cup.get_weight = real
+    hw.DRINK_S = 150
+    assert hw.valve_dose(4, 30)["ok"]
+
+
 def test_a_light_empty_cup_that_is_taken_at_the_start(rig, hw, cup):
     cup.cup, rig.ml_per_s = 12.0, 0.0
     pour = Pour(hw, jump=20)
@@ -667,6 +695,7 @@ def test_abort_at_any_moment(rig, hw):
     results = set()
     for _ in range(60):
         hw.clear_abort()
+        hw.new_cup()
         rig.changes, rig.ml = [], 0.0
         pour = Pour(hw, amount=40)
         time.sleep(rng.uniform(0, 0.3))
