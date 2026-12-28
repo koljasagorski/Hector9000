@@ -7,8 +7,15 @@
 # connected (table Servos in h9k.db) is on the menu. So a substitute goes away by itself when the
 # real ingredient is back.
 #
-# Every recipe is 200 ml together, for a 400 ml cup. Lemon, lime and grenadine have the share of the
-# whole drink that tastes right, juice or soda fills it up.
+# Every recipe is 200 ml together, for a 400 ml cup: the proportions of the published recipe (without
+# ice), then 10 % less alcohol, and the rest in its own proportions fills it up.
+#   Kyjiw Mule, Tequila Sunrise, Monkey Gland, Margarita: IBA
+#   Gin & Tonic 1:3, Screwdriver and Horny Bull 2:5, Tschunk 4 cl rum to 20 cl mate, Gin and Sin: Difford's,
+#   Virgin Sunrise 180:15, Shirley Temple 5:1
+#   Caipirinha (no cachaca, lime and sugar here), Raspberry Zero and Pi: the first recipe of this machine
+# Margarita, Gin and Sin and Monkey Gland are short drinks: their proportions would give 77 to 106 ml of
+# spirit in 200 ml. They keep the 18, 32 and 27 ml of the long version, sour and grenadine as in the
+# published recipe, orange juice fills it up.
 import webcolors
 
 from Hector9000.conf import database as DB
@@ -17,47 +24,47 @@ drink_list = [
         "name": "Kyjiw Mule",
         "color": "#80FF20",
         "recipe": [
-            ("ingr", "vodka", 60),
-            ("ingr", "lime", 10),
-            ("ingr", "gibe", 130)
+            ("ingr", "vodka", 46),
+            ("ingr", "lime", 12),
+            ("ingr", "gibe", 142)
         ]
     }, {
         "name": "Kyjiw Mule",            # without ginger beer and lime
         "color": "#80FF20",
         "recipe": [
-            ("ingr", "vodka", 60),
-            ("ingr", "lemon", 10),
-            ("ingr", "gga", 130)
+            ("ingr", "vodka", 46),
+            ("ingr", "lemon", 12),
+            ("ingr", "gga", 142)
         ]
     }, {
         "name": "Kyjiw Mule",            # without anything sour: pineapple instead, more of it
         "color": "#80FF20",
         "recipe": [
-            ("ingr", "vodka", 60),
+            ("ingr", "vodka", 46),
             ("ingr", "pine", 35),
-            ("ingr", "gga", 105)
+            ("ingr", "gga", 119)
         ]
     }, {
         "name": "Gin & Tonic",
         "color": "#60A0FF",
         "recipe": [
-            ("ingr", "gin", 40),
-            ("ingr", "tonic", 160),
+            ("ingr", "gin", 45),
+            ("ingr", "tonic", 155),
         ]
     }, {
         "name": "Screwdriver",
         "color": "#FF7000",
         "recipe": [
-            ("ingr", "vodka", 40),
-            ("ingr", "oj", 160),
+            ("ingr", "vodka", 51),
+            ("ingr", "oj", 149),
             ("stir", True),
         ]
     }, {
         "name": "Virgin Sunrise",
         "color": "#FF5010",
         "recipe": [
-            ("ingr", "oj", 180),
-            ("ingr", "gren", 20),
+            ("ingr", "oj", 185),
+            ("ingr", "gren", 15),
             ("umb", True),
         ]
     }, {
@@ -65,11 +72,11 @@ drink_list = [
         "color": "#FF2000",
         "recipe": [
             ("ping", True),
-            ("ingr", "tequila", 50),
+            ("ingr", "tequila", 54),
             ("ping", True),
-            ("ingr", "oj", 135),
+            ("ingr", "oj", 125),
             ("shake", True),
-            ("ingr", "gren", 15),
+            ("ingr", "gren", 21),
             ("umb", True),
         ]
     },
@@ -77,105 +84,122 @@ drink_list = [
         "name": "Tschunk",
         "color": "#FF9000",
         "recipe": [
-            ("ingr", "rum", 20),
-            ("ingr", "mate", 180)
+            ("ingr", "rum", 30),
+            ("ingr", "mate", 170)
         ]
     }, {
         "name": "Caipirinha",
         "color": "#20FF20",
         "recipe": [
-            ("ingr", "rum", 40),
-            ("ingr", "gga", 160)
+            ("ingr", "rum", 45),
+            ("ingr", "gga", 155)
         ]
     }, {
         "name": "Gin and Sin",
         "color": "#FF2050",
         "recipe": [
-            ("ingr", "gin", 35),
-            ("ingr", "lime", 40),
-            ("ingr", "gren", 10),
-            ("ingr", "oj", 115)
+            ("ingr", "gin", 32),
+            ("ingr", "lime", 27),
+            ("ingr", "gren", 14),
+            ("ingr", "oj", 127)
         ]
     }, {
         "name": "Gin and Sin",          # without lime
         "color": "#FF2050",
         "recipe": [
-            ("ingr", "gin", 35),
-            ("ingr", "lemon", 40),
-            ("ingr", "gren", 10),
-            ("ingr", "oj", 115)
+            ("ingr", "gin", 32),
+            ("ingr", "lemon", 27),
+            ("ingr", "gren", 14),
+            ("ingr", "oj", 127)
         ]
     }, {
         "name": "Gin and Sin",          # without lime and lemon
         "color": "#FF2050",
         "recipe": [
-            ("ingr", "gin", 35),
-            ("ingr", "pine", 70),
-            ("ingr", "gren", 10),
-            ("ingr", "oj", 85)
+            ("ingr", "gin", 32),
+            ("ingr", "pine", 55),
+            ("ingr", "gren", 14),
+            ("ingr", "oj", 99)
         ]
     }, {
         "name": "Horny Bull",
         "color": "#FFD800",
         "recipe": [
-            ("ingr", "tequila", 20),
-            ("ingr", "oj", 180)
+            ("ingr", "tequila", 51),
+            ("ingr", "oj", 149)
         ]
     }, {
         "name": "Monkey Gland",
         "color": "#FF5A46",
         "recipe": [
-            ("ingr", "gin", 30),
-            ("ingr", "oj", 155),
-            ("ingr", "gren", 15)
+            ("ingr", "gin", 27),
+            ("ingr", "oj", 144),
+            ("ingr", "gren", 29)
         ]
     }, {
-        "name": "Margarita",
+        "name": "Margarita",            # orange juice instead of triple sec
         "color": "#B0FF30",
         "recipe": [
-            ("ingr", "vodka", 20),
-            ("ingr", "oj", 180)
+            ("ingr", "tequila", 18),
+            ("ingr", "lime", 35),
+            ("ingr", "oj", 147)
+        ]
+    }, {
+        "name": "Margarita",            # without lime
+        "color": "#B0FF30",
+        "recipe": [
+            ("ingr", "tequila", 18),
+            ("ingr", "lemon", 35),
+            ("ingr", "oj", 147)
+        ]
+    }, {
+        "name": "Margarita",            # without lime and lemon
+        "color": "#B0FF30",
+        "recipe": [
+            ("ingr", "tequila", 18),
+            ("ingr", "pine", 60),
+            ("ingr", "oj", 122)
         ]
     }, {
         "name": "Shirley Temple",
         "color": "#FF1080",
         "recipe": [
-            ("ingr", "gga", 190),
-            ("ingr", "gren", 10)
+            ("ingr", "gga", 167),
+            ("ingr", "gren", 33)
         ]
     }, {
         "name": "Raspberry Zero",
         "color": "#FF0060",
         "recipe": [
-            ("ingr", "oj", 135),
-            ("ingr", "pine", 45),
-            ("ingr", "gren", 20)
+            ("ingr", "oj", 133),
+            ("ingr", "pine", 50),
+            ("ingr", "gren", 17)
         ]
     }, {
         "name": "Raspberry Zero",       # without pineapple juice
         "color": "#FF0060",
         "recipe": [
-            ("ingr", "oj", 160),
+            ("ingr", "oj", 163),
             ("ingr", "lemon", 20),
-            ("ingr", "gren", 20)
+            ("ingr", "gren", 17)
         ]
     }, {
         "name": "Raspberry Pi",
         "color": "#E0004D",
         "recipe": [
-            ("ingr", "oj", 115),
-            ("ingr", "pine", 45),
-            ("ingr", "gren", 20),
-            ("ingr", "vodka", 20)
+            ("ingr", "oj", 118),
+            ("ingr", "pine", 50),
+            ("ingr", "gren", 17),
+            ("ingr", "vodka", 15)
         ]
     }, {
         "name": "Raspberry Pi",         # without pineapple juice
         "color": "#E0004D",
         "recipe": [
-            ("ingr", "oj", 140),
+            ("ingr", "oj", 148),
             ("ingr", "lemon", 20),
-            ("ingr", "gren", 20),
-            ("ingr", "vodka", 20)
+            ("ingr", "gren", 17),
+            ("ingr", "vodka", 15)
         ]
     }
 ]
