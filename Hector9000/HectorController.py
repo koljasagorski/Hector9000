@@ -54,6 +54,11 @@ class HectorController:
     GLASS_S = 90
     GLASS_TELL_S = 5
     glass_on = True
+    # The weight jumps by so many grams while a drink is poured: the pump stops and the drink waits for "go".
+    # Nobody there for REFILL_S: it is off, nothing is poured without a cup. 0 = never stop.
+    CUP_STOPS = (0, 10, 20, 40)
+    CUP_REST_ML = 5         # less is not worth another start of the pump
+    cup_stop = 20
     service = None          # Events.SERVICE_STATES, None: never decided
     empty = frozenset()     # codes of the bottles from which nothing came, until they are changed
 
@@ -75,6 +80,7 @@ class HectorController:
         self.db = db.Database()
         self.empty = self._load_empty()
         self.glass_on = self._load_glass()
+        self.cup_stop = self._load_cup_stop()
         self.service = self._load_service()
         self.alcohol = self._load_alcohol()
         drinks.set_alcohol(self.alcohol)
@@ -231,7 +237,26 @@ class HectorController:
             return True
 
     def _publish_glass(self):
-        self._publish_event(Events.TOPIC_GLASS, Events.glass_event(self.glass_on), retain=True)
+        self._publish_event(Events.TOPIC_GLASS, Events.glass_event(self.glass_on, self.cup_stop), retain=True)
+
+    def _load_cup_stop(self):
+        try:
+            grams = int(self.db.load_Setting("cup_stop", str(self.cup_stop)))
+            return grams if grams in self.CUP_STOPS else self.cup_stop
+        except Exception as e:
+            warning("cup stop not loaded: %s" % e)
+            return self.cup_stop
+
+    def _do_set_cup_stop(self, msg):
+        if getattr(msg, "retain", False) or msg.payload not in [b"%d" % g for g in self.CUP_STOPS]:
+            warning("ignored set_cup_stop")
+        else:
+            self.cup_stop = int(msg.payload)
+            try:
+                self.db.save_Setting("cup_stop", str(self.cup_stop))
+            except Exception as e:      # it counts until the next start
+                self.report_error("controller", "Becher-Stopp nicht gespeichert: %s" % e)
+        self._publish_glass()
 
     def _do_set_glass_check(self, msg):
         if getattr(msg, "retain", False) or msg.payload not in (b"0", b"1"):
@@ -573,10 +598,19 @@ class HectorController:
             while True:
                 rest = dict(ing, ml=ing["ml"] - had)
                 step("pour", step=n, ing=rest, had=had)
-                dosed = self.hector.valve_dose(index=ing["valve"] - 1, amount=rest["ml"], cback=progress)
+                dosed = self.hector.valve_dose(index=ing["valve"] - 1, amount=rest["ml"], cback=progress,
+                                               jump=self.cup_stop)
                 step("poured", step=n, ing=rest, dosed=dosed, had=had)
                 if dosed["result"] == "aborted":
                     return "aborted"
+                if dosed["result"] == "jump":
+                    had = min(ing["ml"], had + max(0, int(dosed["ml"] or 0)))
+                    if self._wait_people(lambda: step("cup", step=n, ing=ing, had=had), ("go",)) != "go":
+                        return "aborted"        # the red button, or nobody there
+                    if ing["ml"] - had < self.CUP_REST_ML:
+                        dosed = dict(dosed, ok=True)
+                        break
+                    continue
                 if dosed["result"] in ("ok", "timeout"):
                     self._set_empty(ing["code"], dosed["result"] == "timeout")
                 if dosed["ok"] and changed:
@@ -587,7 +621,7 @@ class HectorController:
                 if dosed["result"] != "timeout":
                     break
                 had = min(ing["ml"] - 1, had + max(0, int(dosed["ml"] or 0)))
-                answer = self._wait_refill(lambda: step("refill", step=n, ing=ing, had=had))
+                answer = self._wait_people(lambda: step("refill", step=n, ing=ing, had=had), ("go", "skip"))
                 if answer == "aborted":
                     return "aborted"
                 if answer != "go":
@@ -638,12 +672,12 @@ class HectorController:
         step("arm_out")
         return None
 
-    def _wait_refill(self, tell):
-        """The bottle ran empty: pump and valve are off, the glass stays. "go", "skip", "aborted" or None."""
+    def _wait_people(self, tell, answers):
+        """In the middle of a drink: pump and valve are off, the arm stays. One of the answers, "aborted" or None."""
         for turn in range(self.REFILL_S // self.REFILL_TELL_S):
             tell()
             answer = self.hector.wait_refill(self.REFILL_TELL_S, first=turn == 0)
-            if answer:
+            if answer == "aborted" or answer in answers:
                 return answer
         return None
 
@@ -697,6 +731,8 @@ class HectorController:
                 self._do_bottle_refilled(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_glass_check:
                 self._do_set_glass_check(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_cup_stop:
+                self._do_set_cup_stop(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_service:
                 self._do_set_service(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_alcohol:

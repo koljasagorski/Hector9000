@@ -46,7 +46,7 @@ TIMEOUT_S = 20
 LINK_RE = re.compile(r"(https://[^/\s?#]+|http://127\.0\.0\.1:\d+)((?:/[^/\s?#]+)*?)(?:/index\.php)?/s/([A-Za-z0-9]+)/?")
 STATUS = {"ok": "fertig", "partial": "unvollständig", "failed": "fehlgeschlagen",
           "aborted": "abgebrochen", "running": "läuft"}
-RESULT = {"ok": "ok", "timeout": "Zeitlimit", "aborted": "abgebrochen", "arm": "Arm nicht in Position",
+RESULT = {"ok": "ok", "timeout": "Zeitlimit", "aborted": "abgebrochen", "arm": "Arm nicht in Position", "jump": "Becher bewegt",
           "offline": "Hardware nicht verbunden", "error": "Fehler"}
 EVENTS = {"boot": "Start", "clean": "Reinigung", "dry": "Trocknung", "pump_valve": "Auslass gepumpt", "valves_open": "Ventile auf",
           "valves_close": "Ventile zu", "reboot": "Neustart", "kiosk_exit": "Kiosk verlassen", "doom": "Doom",

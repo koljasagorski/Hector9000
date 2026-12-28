@@ -187,6 +187,78 @@ def test_a_glass_that_was_moved_does_not_change_the_measured_amount(rig, hw):
     assert res["result"] == "ok" and rig.dry and 60 <= res["ml"] < 130
 
 
+class Platform(Scale):
+    """With something on it that is no liquid (cup, grams), and a tare that can be read like the one of the HX711."""
+    REFERENCE_UNIT = 1.0
+
+    def __init__(self, rig):
+        super().__init__(rig)
+        self.OFFSET, self.cup = 0.0, 50.0
+
+    def get_weight(self, times):
+        super().get_weight(times)
+        return self.rig.ml + self.cup - self.OFFSET
+
+    def tare(self):
+        self.OFFSET += self.get_weight(1)
+
+
+@pytest.fixture
+def cup(rig, hw):
+    rig.ml_per_s = 30.0
+    hw.hx = Platform(rig)
+    return hw.hx
+
+
+@pytest.mark.parametrize("grams", [-100, -50, 80, 500])     # taken away (it was heavier), pushed, something put on it
+def test_a_jump_of_the_weight_stops_the_liquid(rig, hw, cup, grams):
+    cup.cup = 100.0
+    pour = Pour(hw, jump=20)
+    wait_for(lambda: rig.ml > 15)
+    cup.cup += grams
+    start = time.monotonic()
+    res = pour.end()
+    assert res["result"] == "jump" and not res["ok"] and 5 < res["ml"] < 40
+    assert_stopped(rig, start)
+    assert hw.valve_dose(4, 20, jump=20)["ok"]              # confirmed: whatever stands there now is fine
+
+
+def test_a_light_empty_cup_that_is_taken_at_the_start(rig, hw, cup):
+    cup.cup, rig.ml_per_s = 12.0, 0.0
+    pour = Pour(hw, jump=20)
+    wait_for(lambda: rig.open)
+    cup.cup = 0.0
+    assert pour.end()["result"] == "jump" and rig.dry
+
+
+def test_a_cup_that_is_taken_between_two_ingredients(rig, hw, cup):
+    assert hw.valve_dose(3, 30, jump=20)["ok"]
+    rig.changes, cup.cup, rig.ml = [], 0.0, 0.0
+    res = hw.valve_dose(4, 30, jump=20)
+    assert (res["result"], res["ml"]) == ("jump", 0) and not [c for c in rig.changes if c[2]]
+    cup.cup = 60.0
+    assert hw.valve_dose(4, 30, jump=20)["ok"]
+    cup.cup = 5.0                                           # the next drink, another cup
+    hw.new_cup()
+    assert hw.valve_dose(4, 30, jump=20)["ok"]
+
+
+def test_pouring_drops_and_noise_are_no_jump(rig, hw, cup):
+    noise, real = random.Random(3), cup.get_weight
+    cup.get_weight = lambda times: real(times) + noise.uniform(-3, 3)
+    for index in range(4):
+        assert hw.valve_dose(index, 40, jump=20)["result"] == "ok"
+        rig.ml += 12                                        # runs out of the hose afterwards
+
+
+def test_an_abort_wins_over_a_jump(rig, hw, cup):
+    pour = Pour(hw, jump=20)
+    wait_for(lambda: rig.ml > 10)
+    cup.cup = 0.0
+    hw.abort()
+    assert pour.end()["result"] == "aborted" and rig.dry
+
+
 @pytest.mark.parametrize("where", ["tare", "readout", "callback", "open valve"])
 def test_an_exception_never_leaves_the_pump_running(rig, hw, where):
     def boom(*args):
@@ -549,7 +621,7 @@ def test_the_server_aborts_from_the_other_thread_and_always_answers(rig, server)
 
 
 def test_the_server_answers_nonsense_and_exceptions_too(rig, server, monkeypatch):
-    for payload in (b"abc", b"1,2", b"1,2,3,4,5", b"", b"\xff"):
+    for payload in (b"abc", b"1,2", b"1,2,3,4,5,6", b"", b"\xff"):
         server.on_message(Client(), None, Msg("Hardware/valve_dose", payload))
         assert server.live.got("valve_dose/return")[-1]["result"] == "error"
 

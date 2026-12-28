@@ -7,8 +7,9 @@ class APITopics:
     set_servo = "set_servo"
     get_positions = "get_positions"     # which bottle is on which position (1..12)
     set_position = "set_position"       # {"position": 1..12, "code"}: another bottle is there now, "" = none
-    dose_resume = "dose_resume"         # answer to the phases "refill" ("go" or "skip") and "glass" ("go")
+    dose_resume = "dose_resume"         # answer to the phases "refill" ("go" or "skip"), "glass" and "cup" ("go")
     set_glass_check = "set_glass_check"     # "1" or "0": look for an empty glass before every drink
+    set_cup_stop = "set_cup_stop"       # grams, one of HectorController.CUP_STOPS: a jump of the weight stops the pump, 0 = off
     set_service = "set_service"     # "open", "locked" (no orders) or "off" (also dark and silent), see event/service
     set_alcohol = "set_alcohol"     # {"name": drink, "ml": {code: ml}}: how much of its spirits a drink gets
     get_own_drinks = "get_own_drinks"       # drinks made on the display, the bottles and limits for the editor
@@ -48,7 +49,7 @@ class HardwareTopics:
     valve_open = "valve_open"
     valve_close = "valve_close"
     drink_start = "drink_start"         # payload: unique id, comes back on /return
-    valve_dose = "valve_dose"           # index,amount,timeout[,seq]
+    valve_dose = "valve_dose"           # index,amount,timeout[,seq[,jump]]
     all_valve_open = "all_valve_open"
     all_valve_close = "all_valve_close"
     finger = "finger"

@@ -141,7 +141,7 @@
         if (!live || live.state !== "dosing") return "Bereit";
         var s = live.step, now = live.progress + " %";
         if (s) {
-            now = { arm_out: "Arm fährt aus", arm_in: "Arm fährt ein", glass: "wartet auf ein leeres Glas", refill: "wartet auf neue Flasche", aborted: "abgebrochen", end: "fertig" }[s.phase] ||
+            now = { arm_out: "Arm fährt aus", arm_in: "Arm fährt ein", glass: "wartet auf ein leeres Glas", refill: "wartet auf neue Flasche", cup: "Becher verrutscht, wartet", aborted: "abgebrochen", end: "fertig" }[s.phase] ||
                 (s.name || "") + (s.step ? " (" + s.step + "/" + (s.steps || "?") + ")" : "");
         }
         return live.drink + " · " + now;

@@ -198,7 +198,10 @@ class HectorSimulator(api.HectorAPI):
     def clear_abort(self):
         self._aborted.clear()
 
-    def valve_dose(self, index, amount, timeout=30, cback=None):
+    def new_cup(self):
+        pass
+
+    def valve_dose(self, index, amount, timeout=30, cback=None, jump=0):
         """See HectorAPI. 10 ml per second."""
         print("dose channel %d, amount %d" % (index, amount))
         if self._aborted.is_set():
@@ -214,7 +217,11 @@ class HectorSimulator(api.HectorAPI):
             if cback:
                 cback(5, monotonic() - t0)
             return api.dose_result("timeout", 5, monotonic() - t0, 0.1)
+        # tests: HECTOR_SIM_JUMP=<file>. As long as it exists, somebody takes the cup after 5 ml.
+        takes = jump and amount > 5 and os.path.exists(os.environ.get("HECTOR_SIM_JUMP") or "")
         for ml in range(1, amount + 1):
+            if takes and ml > 5:
+                return api.dose_result("jump", 5, monotonic() - t0, first_s)
             if self._aborted.wait(.1 / self.speed):
                 return api.dose_result("aborted", ml - 1, monotonic() - t0, first_s)
             now = monotonic()

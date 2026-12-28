@@ -14,6 +14,7 @@ import threading
 
 from Hector9000.utils import HectorAPI as api
 from Hector9000.conf import HectorConfig
+from Hector9000.utils.CupWatch import CupWatch
 
 # hardware modules
 import Adafruit_PCA9685
@@ -62,6 +63,7 @@ class HectorHardware(api.HectorAPI):
         self._lock = threading.RLock()
         self._aborted = threading.Event()   # latch: nothing is poured until clear_abort()
         self.open_valves = []               # every valve that is not known to be closed
+        self.cup = CupWatch()
         GPIO.setmode(GPIO.BOARD)
 
         # setup air pump (GPIO)
@@ -275,7 +277,10 @@ class HectorHardware(api.HectorAPI):
     def clear_abort(self):
         self._aborted.clear()
 
-    def valve_dose(self, index, amount, timeout=30, cback=None):
+    def new_cup(self):
+        self.cup.forget()
+
+    def valve_dose(self, index, amount, timeout=30, cback=None, jump=0):
         """See HectorAPI. Whatever happens, the pump is off and the valve closed afterwards."""
         log("dose channel %d, amount %d" % (index, amount))
         if self._aborted.is_set():
@@ -290,16 +295,22 @@ class HectorHardware(api.HectorAPI):
             self.close_valves()
             self.scale_tare()
             t0 = monotonic()
-            if self.pour_start(index):
+            tare_g = self.hx.OFFSET / self.hx.REFERENCE_UNIT if jump else 0
+            moved = bool(jump) and self.cup.start(tare_g, t0, jump)
+            if not moved and self.pour_start(index):
                 ml = None       # unknown until the first readout
                 sr: float = self.scale_readout()
+                moved = bool(jump) and self.cup.see(tare_g + sr, monotonic(), jump)
                 # below -10 g the glass was lighter or gone when the scale was tared: count from there
                 zero = sr if sr < -10 else 0
                 last_over = False
                 last: float = sr
                 t_last = t0
-                while not self._aborted.is_set():
+                while not moved and not self._aborted.is_set():
                     sr = self.scale_readout()
+                    if jump and self.cup.see(tare_g + sr, monotonic(), jump):
+                        moved = True
+                        break
                     if zero == 0 and sr < -10:
                         warning("weight abnormality: scale balanced")
                         zero = sr
@@ -327,13 +338,16 @@ class HectorHardware(api.HectorAPI):
                         result = "timeout"
                         break
                     self._aborted.wait(0.1)
-                else:       # aborted, the valve is closed already: what has arrived in the glass?
-                    ml = self.scale_readout() - zero
+                if self._aborted.is_set() and not moved and result == "error":
+                    ml = self.scale_readout() - zero    # the valve is closed already: what has arrived in the glass?
+            if moved:       # ml: what was there before the jump, the weight now says nothing about it
+                result, ml = "jump", ml or 0
+                self.cup.forget()
         except Exception as e:
             error("dosing valve %d failed: %s: %s" % (index, type(e).__name__, e))
         finally:
             self.pour_stop()
-        if result == "error" and self._aborted.is_set():
+        if result in ("error", "jump") and self._aborted.is_set():
             result = "aborted"
         log("completed reset after dosing")
         return api.dose_result(result, ml, monotonic() - t0 if t0 else 0.0, first_s)

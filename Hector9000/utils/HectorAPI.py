@@ -16,7 +16,8 @@ def dose_result(result, ml=None, s=0.0, first_s=None):
     """What valve_dose returns.
 
     result: ok, timeout (nothing came for `timeout` seconds), aborted, arm (not in OUT position),
-    error (scale or valve), offline (HectorRemote only: the server does not answer).
+    error (scale or valve), offline (HectorRemote only: the server does not answer), jump (the weight
+    jumped: somebody took, moved or touched the cup; ml is what had arrived before).
     ml: measured by the scale, None = unknown. s: seconds the valve was open.
     first_s: seconds until the first FIRST_G grams arrived, None = nothing came.
     """
@@ -84,8 +85,10 @@ class HectorAPI(object, metaclass=abc.ABCMeta):
             index: int,
             amount,
             timeout: int = 30,
-            cback = None):
-        """Returns a dose_result(). cback(ml, seconds) is called about twice a second meanwhile."""
+            cback = None,
+            jump: int = 0):
+        """Returns a dose_result(). cback(ml, seconds) is called about twice a second meanwhile.
+        jump: stop when the weight jumps by so many grams, 0 = never (utils/CupWatch.py)."""
         return dose_result("error")
 
     @abc.abstractmethod
