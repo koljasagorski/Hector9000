@@ -235,6 +235,33 @@ def test_alarm_is_steady_when_calm_and_never_hides_real_work():
         assert e.event["name"] == name
 
 
+def test_police_is_blue_and_white_but_below_three_flashes_per_second():
+    blue, white = (0, 0, 255), (255, 255, 255)
+    e = engine()
+    e.handle("Hector9000/LEDStrip/police", "1", 10)
+    frames = [e.frame(10 + i / 30.0) for i in range(120)]
+    assert all(set(f) == {blue, white} for f in frames)                  # never the whole strip at once
+    for pixel in range(15):
+        flashes = [i for i in range(1, 120) if frames[i][pixel] == white != frames[i - 1][pixel]]
+        assert len(flashes) >= 6
+        assert min(b - a for a, b in zip(flashes, flashes[1:])) >= 11     # frames, 10 would be 3 per second
+    e.frame(14.1)
+    assert e.event is None and e.ambient == "theme"
+
+
+def test_police_is_steady_when_calm_dark_when_off_and_never_hides_real_work():
+    e = engine()
+    e.handle("Hector9000/LEDStrip/calm", "1", 0)
+    e.handle("Hector9000/LEDStrip/police", "1", 1)
+    assert all(e.frame(1 + i / 30.0) == [(0, 0, 255)] * 15 for i in range(110))
+    e.handle("Hector9000/event/service", '{"state": "off"}', 2)
+    assert e.frame(2) == [(0, 0, 0)] * 15
+    for topic, name in (("LEDStrip/dosedrink", "dosing"), ("cleanMe", "clean"), ("system/reboot", "shutdown")):
+        e.handle("Hector9000/" + topic, "1", 10)
+        e.handle("Hector9000/LEDStrip/police", "1", 11)
+        assert e.event["name"] == name
+
+
 def test_calm_mode_never_blinks():
     lively, calm = engine(idle_after=0, party_after=30), engine(idle_after=0, party_after=30)
     calm.handle("Hector9000/LEDStrip/calm", "1", 0)

@@ -53,6 +53,7 @@ EVENT_SECONDS = {
     "finish": 20.0,      # party: the drink is ready
     "aborted": 4.0,      # solid red
     "alarm": 4.0,        # the joke cocktail of the WebUI, which shows its picture just as long
+    "police": 4.0,       # the joke question of the WebUI in Pirate
     "clean": 900.0,      # no end message from the controller
     "valves": 8.0,
     "shutdown": 1e9,
@@ -155,6 +156,13 @@ def fx_alarm(t, n, rate=5.0):
     slot = int(t * rate + 1e-6)
     size = (1, 3, 2, 4)[slot // int(rate) % 4]
     return [(255, 0, 0) if (slot + i // size) % 2 else (0, 0, 0) for i in range(n)]
+
+
+def fx_police(t, n, rate=5.0):
+    """Blue and white blocks take turns, as rarely as in fx_alarm and for the same reason."""
+    slot = int(t * rate + 1e-6)
+    size = max(2, n // 6)
+    return [(0, 0, 255) if (slot + i // size) % 2 else (255, 255, 255) for i in range(n)]
 
 
 def fx_scanner(t, n, palette, period=2.4):
@@ -340,6 +348,9 @@ class LEDEngine:
                     self.activity(now)
                 elif not self.event or self.event["name"] in ("select", "finish"):   # never hides real work
                     self.start_event("alarm", now)
+            elif t == "LEDStrip/police":
+                if not self.event or self.event["name"] in ("select", "finish", "alarm"):   # never hides real work
+                    self.start_event("police", now)
             elif t in ("LEDStrip/deselect", "LEDStrip/standart"):
                 self.clear_event(now)
             elif t == "LEDStrip/standby":
@@ -502,6 +513,8 @@ class LEDEngine:
             return PARTY_EFFECTS[fx](dt, n, palette)
         if ev["name"] == "alarm" and not self.calm:
             return fx_alarm(dt, n)
+        if ev["name"] == "police":
+            return [(0, 0, 255)] * n if self.calm else fx_police(dt, n)
         if ev["name"] in ("aborted", "alarm"):
             return [(255, 0, 0)] * n
         if ev["name"] == "clean":
@@ -518,7 +531,7 @@ class LEDEngine:
     def frame(self, now):
         if self.event and now > self.event["until"]:
             self.event = None
-        if self.off and (not self.event or self.event["name"] in ("select", "finish", "alarm")):
+        if self.off and (not self.event or self.event["name"] in ("select", "finish", "alarm", "police")):
             raw = [(0, 0, 0)] * self.count          # only real work (cleaning, a reboot) still shows
         elif now < self._flash_until and (not self.event or self.event["name"] in ("select", "finish")):
             # one flash, so also in calm mode and with the strip switched off
