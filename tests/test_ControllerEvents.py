@@ -483,6 +483,13 @@ def test_a_moved_cup_and_an_empty_bottle_in_one_ingredient(controller):
     assert controller.empty == frozenset()
 
 
+def test_a_full_cup_ends_the_drink_without_a_question(controller):
+    hector = controller.hector = FakeHector(results=["ok", "full"])
+    steps = order(controller, hector)
+    assert len(hector.amounts) == 2 and hector.waits == [] and "refill" not in phases_of(steps) and "cup" not in phases_of(steps)
+    assert steps[-1]["status"] == "partial"
+
+
 def test_the_scale_is_calibrated_with_a_known_weight(controller):
     saved, raws, refs = {}, [], []
     controller.db.save_Setting = saved.__setitem__

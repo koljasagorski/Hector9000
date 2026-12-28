@@ -236,6 +236,10 @@ Anlass: Becher mit fast 0,4 l bei 200-ml-Rezepten.
 * **Stopp:** `valve_dose` rechnet aus dem Fluss aus, wann die Menge erreicht ist, und stoppt die Pumpe dann, statt zwei Messungen darüber abzuwarten. Danach misst sie einmal
   nach (0,3 s nach dem Schließen) und merkt sich je Ventil den Nachlauf und den Fluss, nur bis zum Neustart des Dienstes. Das Ist in der Statistik enthält den Nachlauf jetzt.
 * Nur simuliert geprüft (5 bis 30 ml/s).
+* **Überlaufschutz** (0,4-l-Becher): Ein Drink bringt höchstens `FULL_G` = 330 g zusätzlich in den Becher, gezählt über alle Zutaten ab dem Gewicht vor der ersten
+  (auch was ungewogen nachlief). Ist das erreicht, endet die Zutat mit `full` und der Drink ohne „Weiter“ als `partial`. Was vorher im Becher war (Eis, Rest), zählt hier nicht.
+* Ohne Waage: Läuft ein Ventil doppelt so lange wie beim letzten Mal für diese Menge nötig (plus 5 s), endet die Zutat als `timeout` (Display fragt nach der Flasche).
+  Nach 150 s offenen Ventilen je Drink ist Schluss (`full`). Der gelernte Fluss gilt nur bis zum Neustart des Dienstes; die echte Fördermenge ist nicht gemessen.
 
 ### Zutaten und Positionen (Stand 2026-12-26)
 

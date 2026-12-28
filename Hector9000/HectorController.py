@@ -37,6 +37,7 @@ RESULT_TEXT = {
     "arm": "wurde nicht dosiert - Arm nicht in Position",
     "error": "wurde nicht dosiert - Fehler an Waage oder Ventil",
     "offline": "wurde nicht dosiert - der Hardware-Dienst antwortet nicht",
+    "full": "nicht mehr dosiert - der Becher ist voll, der Drink endet hier",
 }
 
 
@@ -680,6 +681,15 @@ class HectorController:
                 step("poured", step=n, ing=rest, dosed=dosed, had=had)
                 if dosed["result"] == "aborted":
                     return "aborted"
+                if dosed["result"] == "full":      # no "go on": whatever is missing stays missing
+                    if ing["ml"] - had - int(dosed["ml"] or 0) >= self.CUP_REST_ML:
+                        failed.append(ing["code"])
+                    failed.extend(later["code"] for later in plan[n:])
+                    if failed:
+                        self.report_error("dosing", "%s: %s (%d ml) %s" % (
+                            drink["name"], ing["name"], rest["ml"], RESULT_TEXT["full"]), "warning")
+                    time.sleep(1)
+                    return "failed" if len(failed) == len(plan) else "partial" if failed else "ok"
                 if dosed["result"] == "jump":
                     had = min(ing["ml"], had + max(0, int(dosed["ml"] or 0)))
                     if self._wait_people(lambda: step("cup", step=n, ing=ing, had=had), ("go",), ring=True) != "go":
