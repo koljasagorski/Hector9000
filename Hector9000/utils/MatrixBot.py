@@ -6,13 +6,17 @@
 #   A thread of StatsServer.py. It uses the account and the room of the Notifier (admin dashboard, tab
 #   "Chat", or hector.env) and no extra libraries. See docs/matrix.md.
 #
-#     !hilfe !status !statistik !flaschen                      everybody in the room
-#     !sperren !entsperren !aus !an !glocke !update !neustart  everybody in the room as well; with
+#     !hilfe !status !statistik !flaschen !karte !fahrplan !zuletzt !fehler !waage    everybody in the room
+#     !sperren !entsperren !aus !an !glocke !update !neustart !leer !voll !licht      everybody in the room as well; with
 #                                HECTOR_MATRIX_CONTROL=moderators only moderators and admins of the room
+#     !abbrechen !alkohol !flasche sperren/frei !text          only moderators and admins of the room; with
+#                                HECTOR_MATRIX_CONTROL=open everybody
 #
 #   Everybody who can write in the room controls Hector, so:
 #     - with HECTOR_MATRIX_CONTROL=moderators the rights are asked from the server for every command; no answer = no,
-#     - a message only picks an entry of COMMANDS, its text never goes any further,
+#     - a message only picks an entry of COMMANDS or ARGUMENTS. What follows the command picks a bottle or a
+#       colour; only the text of !text goes any further, see clean_text(),
+#     - no command gets around a protection: nothing here answers the questions of the display ("go on"),
 #     - nothing pours, pumps or cleans from the chat: nobody can see from there if a glass or a hand is below,
 #     - what was written while the bot was away is never carried out, so a restart cannot repeat itself.
 #
@@ -22,7 +26,11 @@ import os
 import re
 import threading
 import time
+import unicodedata
 import urllib.parse
+from datetime import datetime, timedelta, timezone
+
+from Hector9000.utils import Events
 
 from Hector9000.utils.Notifier import PermanentError, TemporaryError
 
@@ -34,7 +42,16 @@ CONFIRM_S = 60                # time for "!neustart ja"
 STATE_WAIT_S = 8              # so long the controller may take to confirm
 PER_SENDER, PER_ROOM, WINDOW_S = 10, 40, 60.0         # commands per minute
 ERROR_WAIT_S = (5, 15, 60, 300)
+ANSWER_WAIT_S = 4             # so long the display or the hardware may take to answer a question
+TEXT_MAX = 60                 # characters of !text
+TEXT_S = 600                  # so long it stays on the idle screen
+TOPIC_ABORT = "Hector9000/abort"
+TOPIC_BOTTLE_EMPTY = "Hector9000/bottle_empty"
+TOPIC_BOTTLE_LOCK = "Hector9000/bottle_lock"
+TOPIC_LED = "Hector9000/LEDStrip/"
 
+ALCOHOL_TEXT = {"1": "Alkohol ist gesperrt: am Display gibt es nur noch Drinks ohne Alkohol.",
+                "0": "Alkohol ist frei: es gibt wieder alle Drinks."}
 SERVICE_TEXT = {"open": "geöffnet 🍹", "locked": "gesperrt 🔒", "off": "ausgeschaltet 🌙"}
 
 # word -> command
@@ -51,34 +68,129 @@ COMMANDS = {
     "update": "update",
     "neustart": "reboot", "reboot": "reboot",
     "neustart ja": "reboot_yes", "reboot ja": "reboot_yes",
+    "karte": "menu", "cocktails": "menu", "drinks": "menu", "menu": "menu",
+    "fahrplan": "talks", "talks": "talks",
+    "zuletzt": "recent", "letzte": "recent",
+    "fehler": "faults", "errors": "faults",
+    "waage": "scale", "gewicht": "scale", "scale": "scale",
+    "abbrechen": "abort", "abbruch": "abort", "stopp": "abort", "stop": "abort", "abort": "abort",
+    "alkohol aus": "alcohol_off", "alkohol sperren": "alcohol_off", "alkohol an": "alcohol_on",
+    "alkohol ein": "alcohol_on", "alkohol frei": "alcohol_on", "alkohol": "alcohol",
 }
-PUBLIC = ("help", "status", "stats", "bottles")
+# words -> command that takes what follows them
+ARGUMENTS = {
+    "leer": "bottle_empty", "voll": "bottle_full",
+    "flasche sperren": "bottle_lock", "flasche frei": "bottle_unlock", "flasche freigeben": "bottle_unlock",
+    "flasche entsperren": "bottle_unlock", "flasche": "bottle",
+    "text": "text", "licht": "light", "led": "light",
+}
+PUBLIC = ("help", "status", "stats", "bottles", "menu", "talks", "recent", "faults", "scale", "alcohol", "bottle")
+# what stops a guest's drink, takes drinks off the menu or writes on the display: never for everybody by default
+MODERATED = ("abort", "alcohol_off", "alcohol_on", "bottle_lock", "bottle_unlock", "text")
+
+COLORS = {
+    "rot": "#ff0000", "grün": "#00ff00", "gruen": "#00ff00", "blau": "#0000ff", "gelb": "#ffc800",
+    "orange": "#ff6000", "pink": "#ff1493", "lila": "#8000ff", "türkis": "#00ffc8", "tuerkis": "#00ffc8",
+    "weiß": "#ffffff", "weiss": "#ffffff",
+}
+COLOR_NAMES = "rot, grün, blau, gelb, orange, pink, lila, türkis, weiß"
 
 HELP = """Das kann ich:
 !status – wie es mir geht
 !statistik – was ich gemixt habe
-!flaschen – was noch in den Flaschen ist
+!flaschen – was wo hängt und was noch drin ist
+!karte – welche Cocktails es gibt und was gerade nicht geht
+!zuletzt – die letzten Drinks
+!fehler – die letzten Fehler
+!waage – was die Waage gerade wiegt
+!fahrplan – die nächsten Talks
 Steuern:
 !sperren / !entsperren – keine Bestellungen annehmen / wieder annehmen
 !aus / !an – Display, LEDs und Glocke aus und gesperrt / wieder da
+!leer Rum / !voll Rum – Flasche als leer melden / ist gewechselt
+!licht rot – LEDs für eine Minute färben (!licht zeigt die Farben)
 !glocke – einmal läuten
 !update – neue Version einspielen, wenn es eine gibt
-!neustart – den Raspberry Pi neu starten"""
+!neustart – den Raspberry Pi neu starten
+Nur Moderatoren:
+!abbrechen – den laufenden Drink stoppen
+!alkohol aus / !alkohol an – keine Drinks mit Alkohol / wieder alle
+!flasche sperren Rum / !flasche frei Rum – Drinks mit dieser Flasche von der Karte nehmen / zurück
+!text Hallo 40C3 – zehn Minuten lang im Leerlauf aufs Display (!text aus nimmt es weg)"""
 
 _CALL = re.compile(r"^(?:!\s*|@?hector(?:9000)?(?::[a-z0-9.\-]+(?::\d+)?)?\s*[:,]?\s+)", re.IGNORECASE)
 
 
-def parse(body):
-    """The command in a message, "" for an unknown one, None if Hector was not spoken to."""
+def split(body):
+    """(command, what follows it) of a message, ("", "") for an unknown one, None if Hector was not spoken to."""
     if not isinstance(body, str) or len(body) > 200:
         return None
     call = _CALL.match(body.strip())
     if not call:
         return None
-    words = " ".join(body.strip()[call.end():].lower().split()).rstrip("!.?")
+    said = body.strip()[call.end():].split()
+    words = " ".join(said).lower().rstrip("!.?")
     if not words:
         return None
-    return COMMANDS.get(words, "")
+    if words in COMMANDS:
+        return COMMANDS[words], ""
+    for n in (2, 1):
+        command = ARGUMENTS.get(" ".join(said[:n]).lower().rstrip("!.?:")) if len(said) >= n else None
+        if command:
+            return command, " ".join(said[n:])
+    return "", ""
+
+
+def parse(body):
+    """The command in a message, "" for an unknown one, None if Hector was not spoken to."""
+    found = split(body)
+    return found and found[0]
+
+
+def fold(text):
+    """What people type or dictate for a bottle: "Wodka", "vodka " and "VODKA." are the same."""
+    text = unicodedata.normalize("NFKD", str(text).lower().replace("ß", "ss"))
+    return "".join(c for c in text if c.isalnum()).replace("w", "v")
+
+
+def find_bottle(said, names):
+    """names: code -> name of what is connected. Returns (code, None) or (None, why not)."""
+    wanted = fold(said)
+    known = ", ".join(sorted(names.values())) or "nichts"
+    if not wanted:
+        return None, "Welche Flasche? Angeschlossen: %s" % known
+    exact = [c for c, n in names.items() if wanted in (fold(c), fold(n))]
+    close = exact or [c for c, n in names.items() if fold(n).startswith(wanted) or fold(c).startswith(wanted)]
+    if len(close) == 1:
+        return close[0], None
+    if close:
+        return None, "Das passt auf mehrere: %s" % ", ".join(sorted(names[c] for c in close))
+    return None, "Die Flasche kenne ich nicht. Angeschlossen: %s" % known
+
+
+def clean_text(said):
+    """What may stand on the display for everybody to see: (text, None) or (None, why not).
+    One short line of visible characters, nothing that steers a text (direction, joiners) and no address.
+    The display writes it as text, never as HTML."""
+    text = " ".join("".join(" " if c.isspace() else c for c in str(said)
+                            if c.isspace() or unicodedata.category(c)[0] != "C").split())
+    if not text:
+        return None, "Schreib den Text dahinter, zum Beispiel: !text Hallo 40C3"
+    if len(text) > TEXT_MAX:
+        return None, "Das ist zu lang: höchstens %d Zeichen, das sind %d." % (TEXT_MAX, len(text))
+    if re.search(r"://|www\.|\w\.(de|com|org|net|io|eu)\b", text, re.IGNORECASE):
+        return None, "Adressen zeige ich nicht an."
+    return text, None
+
+
+def clock_time(seconds):
+    """The congress is in Germany, whatever the clock of the Pi thinks where it is."""
+    try:
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo("Europe/Berlin")
+    except Exception:                 # no time zone data on this machine
+        zone = timezone(timedelta(hours=1))
+    return datetime.fromtimestamp(seconds, zone).strftime("%H:%M")
 
 
 def may_control(user, create, levels):
@@ -225,10 +337,10 @@ class MatrixBot:
             age = self.clock() * 1000 - sent
         if not isinstance(age, (int, float)) or age > MAX_AGE_S * 1000:
             return
-        command = parse(content.get("body"))
-        if command is None or not self._allowed(sender):
+        found = split(content.get("body"))
+        if found is None or not self._allowed(sender):
             return
-        self.reply(self.answer(command, sender))
+        self.reply(self.answer(found[0], sender, found[1]))
 
     def _allowed(self, sender):
         """Against floods: a limit for everyone, and one for the room."""
@@ -241,14 +353,15 @@ class MatrixBot:
         mine.append(now)
         return True
 
-    def _may_control(self, sender):
-        if os.environ.get("HECTOR_MATRIX_CONTROL", "all").strip().lower() != "moderators":
+    def _may_control(self, sender, command=""):
+        mode = os.environ.get("HECTOR_MATRIX_CONTROL", "all").strip().lower()
+        if mode != "moderators" and (mode == "open" or command not in MODERATED):
             return True               # everybody who can write in the room
         room = "rooms/%s/state/" % self._quote(self.backend.room)
         create = self.backend.api("GET", room + "m.room.create", query={"format": "event"})
         return may_control(sender, create, self.backend.api("GET", room + "m.room.power_levels"))
 
-    def answer(self, command, sender):
+    def answer(self, command, sender, said=""):
         if command == "help":
             return HELP
         if command == "":
@@ -256,7 +369,7 @@ class MatrixBot:
         if command in PUBLIC:
             return getattr(self, "_" + command)()
         try:
-            allowed = self._may_control(sender)
+            allowed = self._may_control(sender, command)
         except (PermanentError, TemporaryError) as e:
             self.log("matrix bot: rights not checked: %s" % e)
             return "Ich kann gerade nicht prüfen, ob du das darfst. Bitte gleich noch einmal versuchen."
@@ -273,7 +386,132 @@ class MatrixBot:
             return self._do("reboot", "Ich starte neu und bin in etwa zwei Minuten wieder da.")
         if command == "update":
             return self._do("update", "Ich sehe nach, ob es eine neue Version gibt, und spiele sie ein.")
-        return self._do("bell", "🔔")
+        if command == "bell":
+            return self._do("bell", "🔔")
+        return getattr(self, "_" + command)(said)
+
+    # ---------------------------------------------------- more to control ---
+    def _busy(self):
+        return self.app.recorder.live.get("state") == "dosing"
+
+    def _send(self, topic, payload, event):
+        self.app.publish(topic, payload, False)
+        self.app.store.add_event(self.clock(), "chat", event)
+
+    def _wait(self, done):
+        for _ in range(ANSWER_WAIT_S * 5):
+            if done():
+                return True
+            self.sleep(0.2)
+        return done()
+
+    def _ask_mqtt(self, topic, payload):
+        """The answer on topic/return as text, None if nobody answers."""
+        back = topic + "/return"
+        self.app.answers.pop(back, None)
+        self.app.publish(topic, payload, False)
+        self._wait(lambda: back in self.app.answers)
+        return self.app.answers.get(back)
+
+    def _abort(self, said):
+        if not self._busy():          # an abort without a drink could stop the next one
+            return "Ich mixe gerade nichts."
+        drink = self.app.recorder.live.get("drink") or "Der Drink"
+        self._send(TOPIC_ABORT, "1", "abort")
+        if self._wait(lambda: not self._busy()):
+            return "%s ist abgebrochen. Was schon im Becher ist, bleibt drin." % drink
+        return "Der Abbruch ist gesendet, aber meine Steuerung hat ihn noch nicht bestätigt. !status zeigt, wie es steht."
+
+    def _bottle_empty(self, said):
+        code, why = find_bottle(said, self.app.bottle_names())
+        if not code:
+            return why
+        name = self.app.bottle_names()[code]
+        if code in self.app.empty:
+            return "%s steht schon als leer drin." % name
+        self._send(TOPIC_BOTTLE_EMPTY, code, "bottle_empty " + code)
+        if self._wait(lambda: code in self.app.empty):
+            return "%s ist als leer gemeldet. Drinks damit gibt es erst wieder nach !voll %s." % (name, name)
+        return "Meine Steuerung hat das nicht bestätigt. !flaschen zeigt, wie es steht."
+
+    def _bottle_full(self, said):
+        code, why = find_bottle(said, self.app.bottle_names())
+        if not code:
+            return why
+        name = self.app.bottle_names()[code]
+        was_empty = code in self.app.empty
+        done = self._do("refill", None, {"code": code})
+        if done:
+            return done
+        if was_empty and not self._wait(lambda: code not in self.app.empty):
+            return "Meine Steuerung hat das nicht bestätigt. !flaschen zeigt, wie es steht."
+        return "%s ist wieder voll." % name + (" Gesperrt ist die Flasche aber noch." if code in self.app.locked else "")
+
+    def _lock_bottle(self, said, locked):
+        code, why = find_bottle(said, self.app.bottle_names())
+        if not code:
+            return why
+        name = self.app.bottle_names()[code]
+        if (code in self.app.locked) == locked:
+            return "%s ist schon %s." % (name, "gesperrt" if locked else "frei")
+        self._send(TOPIC_BOTTLE_LOCK, json.dumps({"code": code, "locked": locked}),
+                   "bottle_%s %s" % ("lock" if locked else "unlock", code))
+        if not self._wait(lambda: (code in self.app.locked) == locked):
+            return "Meine Steuerung hat das nicht bestätigt. !flaschen zeigt, wie es steht."
+        if locked:
+            return "%s ist gesperrt: Drinks damit sind von der Karte, bis jemand !flasche frei %s schreibt." % (name, name)
+        return "%s ist wieder frei." % name + (" Leer ist die Flasche aber noch." if code in self.app.empty else "")
+
+    def _bottle_lock(self, said):
+        return self._lock_bottle(said, True)
+
+    def _bottle_unlock(self, said):
+        return self._lock_bottle(said, False)
+
+    def _bottle(self):
+        return "So geht es: !flasche sperren Rum oder !flasche frei Rum. !flaschen zeigt, was angeschlossen ist."
+
+    def _set_alcohol(self, locked):
+        told = self._ask_mqtt(Events.TOPIC_NO_ALCOHOL, "1" if locked else "0")
+        if told not in ("0", "1"):
+            return "Das Display hat nicht geantwortet, es ist also nichts geändert."
+        self.app.store.add_event(self.clock(), "chat", "alcohol " + ("off" if locked else "on"))
+        return ALCOHOL_TEXT[told]
+
+    def _alcohol_off(self, said):
+        return self._set_alcohol(True)
+
+    def _alcohol_on(self, said):
+        return self._set_alcohol(False)
+
+    def _alcohol(self):
+        return ALCOHOL_TEXT.get(self._ask_mqtt(Events.TOPIC_NO_ALCOHOL, "?"),
+                                "Das Display antwortet nicht, ich weiß es gerade nicht.")
+
+    def _text(self, said):
+        if said.strip().lower() in ("aus", "weg", "off", "löschen"):
+            self.app.show_text(None, self.clock())
+            return "Der Text ist weg."
+        text, why = clean_text(said)
+        if not text:
+            return why
+        self.app.show_text(text, self.clock(), TEXT_S)
+        self.app.store.add_event(self.clock(), "chat", "text " + text)
+        return "Steht %d Minuten lang im Leerlauf unten auf dem Display: %s" % (TEXT_S // 60, text)
+
+    def _light(self, said):
+        word = said.strip().lower().rstrip("!.?")
+        if word in ("aus", "off", "normal"):
+            self.app.publish(TOPIC_LED + "deselect", "1", False)
+            return "Die LEDs machen wieder ihr Programm."
+        if word not in COLORS:
+            return "Farben: %s. Zum Beispiel !licht rot, zurück mit !licht aus." % COLOR_NAMES
+        if self.app.service == "off":
+            return "Ich bin ausgeschaltet, die LEDs bleiben dunkel."
+        if self._busy():              # the strip shows how far the drink is
+            return "Ich mixe gerade, da zeigen die LEDs den Drink. Gleich noch einmal versuchen."
+        self._send(TOPIC_LED + "select", COLORS[word], "light " + word)
+        return "Die LEDs leuchten eine Minute lang %s." % word
 
     def _do(self, name, text, args=None):
         body = json.loads(self.app.action(name, args or {}, source="chat")[2].decode("utf-8"))
@@ -310,6 +548,17 @@ class MatrixBot:
             facts.append("CPU %s °C" % number(health["cpu_temp"], 1))
         if facts:
             lines.append(("Raspberry Pi: " + ", ".join(facts)))
+        names = self.app.bottle_names()
+        for title, codes in (("Leer", self.app.empty), ("Gesperrt", self.app.locked)):
+            if codes:
+                lines.append("%s: %s" % (title, ", ".join(sorted(names.get(c, c) for c in codes))))
+        if self.app.chat_text:
+            lines.append("Text am Display: " + self.app.chat_text[0])
+        versions = ["%s %s" % (title, str(v["rev"])[:7]) for title, v in (
+            (title, (self.app.versions or {}).get(key)) for key, title in (("backend", "Maschine"), ("webui", "Display")))
+            if isinstance(v, dict) and v.get("rev")]
+        if versions:
+            lines.append("Version: " + ", ".join(versions))
         return "\n".join(lines)
 
     def _stats(self):
@@ -333,12 +582,69 @@ class MatrixBot:
             if b["code"] not in known:
                 continue              # not connected any more
             left = b["remaining_ml"]
+            locked = ", gesperrt 🔒" if b["code"] in self.app.locked else ""
             if b["code"] in self.app.empty:
-                lines.append("%s: leer, bitte wechseln" % b["name"])
+                lines.append("%s: leer, bitte wechseln%s" % (b["name"], locked))
                 continue
-            lines.append("%s: %s" % (b["name"], "unbekannt" if left is None else "ca. %d ml von %d ml" % (
-                left, b["capacity_ml"])))
+            lines.append("%s: %s%s" % (b["name"], "unbekannt" if left is None else "ca. %d ml von %d ml" % (
+                left, b["capacity_ml"]), locked))
         return "\n".join(lines) or "Ich weiß gerade nicht, was angeschlossen ist."
+
+    def _menu(self):
+        back = Events.TOPIC_DRINKS + "/return"
+        before = self.app.answers.get(back)
+        # the controller answers only after the drink it is making: then what it told the display last
+        raw = before if self._busy() else self._ask_mqtt(Events.TOPIC_DRINKS, "true") or before
+        try:
+            drinks = [d for d in json.loads(raw)["drinks"] if isinstance(d, dict) and isinstance(d.get("name"), str)]
+        except (TypeError, ValueError, KeyError):
+            return "Meine Steuerung antwortet gerade nicht, ich kenne die Karte nicht."
+        missing = self.app.missing
+        there = [d for d in drinks if str(d.get("id")) not in missing]
+        lines = []
+        for title, alcohol in (("Mit Alkohol", True), ("Ohne Alkohol", False)):
+            names = [d["name"][:40] for d in there if (d.get("alcohol") is not False) == alcohol]
+            if names:
+                lines.append("%s: %s" % (title, ", ".join(names[:40])))
+        gone = ["%s (%s fehlt)" % (d["name"][:40], ", ".join(missing[str(d.get("id"))][:4]) or "etwas")
+                for d in drinks if str(d.get("id")) in missing]
+        if gone:
+            lines.append("Geht gerade nicht: " + ", ".join(gone[:40]))
+        return "\n".join(lines) or "Auf der Karte steht gerade nichts."
+
+    def _talks(self):
+        now, talks = self.clock(), self.app.talks.get("talks")
+        coming = [t for t in (talks if isinstance(talks, list) else []) if isinstance(t, dict)
+                  and isinstance(t.get("start"), (int, float)) and t["start"] > now and t.get("title")][:5]
+        if not coming:
+            return "Ich kenne gerade keine kommenden Talks."
+        return "\n".join("%s %s: %s" % (clock_time(t["start"]), str(t.get("room") or "")[:30], str(t["title"])[:80])
+                         for t in coming)
+
+    def _recent(self):
+        words = {"ok": "", "partial": " (unvollständig)", "failed": " (fehlgeschlagen)", "aborted": " (abgebrochen)",
+                 "running": " (läuft)"}
+        lines = ["%s %s%s" % (clock_time(d["ts"]), str(d["drink"])[:40], words.get(d.get("status"), ""))
+                 for d in self.app.store.recent_doses(5)]
+        return "\n".join(lines) or "Ich habe noch nichts gemixt."
+
+    def _faults(self):
+        lines = ["%s %s" % (clock_time(e["ts"]), str(e["message"])[:160]) for e in self.app.store.recent_errors(5)]
+        return "\n".join(lines) or "Keine Fehler bisher. 🎉"
+
+    def _scale(self):
+        if self._busy():              # the hardware answers only after the drink
+            return "Ich mixe gerade, die Waage ist beschäftigt. Gleich noch einmal versuchen."
+        told = self._ask_mqtt(Events.TOPIC_SCALE, "true")
+        try:
+            grams = float(told)
+        except (TypeError, ValueError):
+            grams = float("nan")
+        if told is None:
+            return "Die Hardware antwortet nicht."
+        if grams != grams or abs(grams) > 100000:
+            return "Die Waage liefert keinen Wert (wackelt etwas, oder sie ist nicht angeschlossen)."
+        return "Die Waage zeigt %s g." % number(grams)
 
     def reply(self, text):
         """m.notice: other bots do not answer it. The empty m.mentions keeps names in the text from ringing anybody."""

@@ -80,6 +80,10 @@ STATS_CACHE_S = 5
 LOGIN_FAILS = 5              # per minute and address, then 429
 GLOBAL_LOGIN_FAILS = 20      # per minute over all addresses, then 429 for strangers
 TRUST_S = 3600               # an address that logged in successfully is exempt from the global limit this long
+CUP_EPISODE_S = 30                      # the step "cup" comes every few seconds while the machine waits
+CUP_MESSAGES_S = 600                    # "the cup was moved" in the chat: once in this time, the rest is counted
+ANSWERS = tuple(t + "/return" for t in (Events.TOPIC_NO_ALCOHOL, Events.TOPIC_SCALE, Events.TOPIC_DRINKS))
+MAX_ANSWER = 100000                     # characters: the list of the drinks is long
 BOTTLE_MESSAGES_H = 24                  # "is empty" and "is back" in the chat, per hour (12 bottles, both)
 MQTT_CHECK_S = 300          # how often to look at what changes rarely: is the MQTT broker reachable on
                             # the LAN address, which versions are installed, did a service crash
@@ -222,6 +226,12 @@ class StatsApp:
         self.watchdog = None
         self.empty = frozenset()              # codes of the bottles that the controller calls empty
         self._bottle_told = []                # when the chat was told about bottles
+        self.locked = frozenset()             # codes of the bottles that the team locked
+        self.missing = {}                     # drink id -> names of what it lacks, as the controller says
+        self.talks = {}                       # last Events.TOPIC_TALKS
+        self.answers = {}                     # topic in ANSWERS -> last answer (text), for utils/MatrixBot.py
+        self.chat_text = None                 # (text, until) of !text
+        self._cup = {"last": float("-inf"), "told": float("-inf"), "missed": 0}
 
     # ------------------------------------------------------------- auth ---
     def _blocked(self, ip, now):
@@ -344,6 +354,16 @@ class StatsApp:
                 self.bottles_changed(Events.parse(payload))
             except Exception as e:
                 log("bottles failed: %r" % e)
+        try:
+            if topic in ANSWERS and not retained:
+                self.answers[topic] = (payload.decode("utf-8", "replace") if isinstance(payload, bytes)
+                                       else str(payload))[:MAX_ANSWER]
+            elif topic == Events.TOPIC_TALKS:
+                self.talks = Events.parse(payload) or {}
+            elif topic == Events.TOPIC_STEP and not retained:
+                self.cup_moved(Events.parse(payload), now)
+        except Exception as e:
+            log("%s failed: %r" % (topic, e))
         self.recorder.handle(topic, payload, now, retained)
 
     def bottles_changed(self, data):
@@ -353,6 +373,10 @@ class StatsApp:
             return
         names = self.bottle_names()
         self.empty = frozenset(c for c in data["empty"] if isinstance(c, str) and c in names)
+        locked, drinks = data.get("locked"), data.get("drinks")
+        self.locked = frozenset(c for c in locked if isinstance(c, str) and c in names) if isinstance(locked, list) else frozenset()
+        self.missing = {str(i)[:20]: [str(n)[:100] for n in lacks[:12]] for i, lacks in list(drinks.items())[:200]
+                        if isinstance(lacks, list)} if isinstance(drinks, dict) else {}
         told = set(json.loads(self.store.get_meta("told_empty", "[]")))
         after, now = set(told), self.clock()
         self._bottle_told = [t for t in self._bottle_told if 0 <= now - t < 3600]
@@ -377,6 +401,33 @@ class StatsApp:
             after.discard(code)
         if after != told:
             self.store.set_meta("told_empty", json.dumps(sorted(after)))
+
+    def cup_moved(self, step, now):
+        """Tell the chat that a drink waits because the cup was moved or lifted. Guests do that often:
+        once per wait, and at most one message in CUP_MESSAGES_S, which tells how many there were since."""
+        if not step or step.get("phase") != "cup":
+            return
+        cup = self._cup
+        again, cup["last"] = now - cup["last"] < CUP_EPISODE_S, now
+        if again:
+            return
+        if now - cup["told"] < CUP_MESSAGES_S:
+            cup["missed"] += 1
+            return
+        more = " Seit der letzten Meldung ist das noch %d-mal passiert." % cup["missed"] if cup["missed"] else ""
+        if self.notifier.notify("warning", "Becher bewegt oder hochgehoben bei %s: ich habe gestoppt und warte am Display "
+                                "auf „Ja, weiter“.%s" % (str(step.get("drink") or "einem Drink")[:60], more),
+                                key="cup:%d" % now, source="cup", untrusted=True):
+            cup["told"], cup["missed"] = now, 0
+
+    def show_text(self, text, now, seconds=0):
+        """A line for the idle screen of the display, None takes it away."""
+        self.chat_text = (text, now + seconds) if text else None
+        self.publish(Events.TOPIC_CHAT_TEXT, Events.chat_text_event(text, seconds), True)
+
+    def text_tick(self, now):
+        if self.chat_text and now >= self.chat_text[1]:
+            self.show_text(None, now)
 
     def overview(self, now=None):
         now = self.clock() if now is None else now
@@ -454,7 +505,7 @@ class StatsApp:
                 self.publish("Hector9000/bottle_refilled", code, False)     # the display offers its drinks again
             else:
                 self.store.set_bottle(code, capacity, name_arg and str(name_arg)[:100])
-            self.store.add_event(now, "admin", "%s %s" % (name, code))
+            self.store.add_event(now, source, "%s %s" % (name, code))
             return self._json({"ok": True})
         if name == "ack_errors":
             ids = args.get("ids")
@@ -823,6 +874,8 @@ def run_mqtt(app, host):
         log("connected to MQTT (rc=%s)" % rc)
         c.subscribe("Hector9000/#", qos=1)
         c.publish(Events.TOPIC_STATUS + "stats", "online", retain=True)
+        if not app.chat_text:                 # the broker may still hold the line of an earlier run
+            c.publish(Events.TOPIC_CHAT_TEXT, "", retain=True)
 
     def on_message(c, userdata, msg):
         app.on_mqtt(msg.topic, msg.payload, time.time(), bool(msg.retain))
@@ -910,6 +963,7 @@ def upkeep(app):
         now = time.time()
         try:
             app.recorder.tick(now)
+            app.text_tick(now)
             if now - last_sample >= 60 or not last_sample:
                 last_sample = now
                 app.sample_health(now)
