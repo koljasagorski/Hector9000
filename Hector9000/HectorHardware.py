@@ -69,6 +69,8 @@ class HectorHardware(api.HectorAPI):
         self._aborted = threading.Event()   # latch: nothing is poured until clear_abort()
         self.open_valves = []               # every valve that is not known to be closed
         self.cup = CupWatch()
+        self.glass = None                   # GlassWatch of the server: without a cup nothing is poured
+
         self.lead = {}                      # valve: grams that still arrive after the stop, learned
         self.flow = {}                      # valve: grams per second the last time
         GPIO.setmode(GPIO.BOARD)
@@ -299,6 +301,12 @@ class HectorHardware(api.HectorAPI):
     def new_cup(self):
         self.cup.forget()
 
+    UNSEEN_S = 1.5
+
+    def _cup_moved(self, w, jump):
+        """w: grams without tare"""
+        return (bool(self.glass) and self.glass.gone(w)) or (bool(jump) and self.cup.see(w, monotonic(), jump))
+
     @staticmethod
     def _known(learned, index, default):
         """A bottle that was not used yet gets what the others have in common."""
@@ -327,12 +335,16 @@ class HectorHardware(api.HectorAPI):
             self.close_valves()
             self.scale_tare()
             t0 = monotonic()
-            tare_g = self.hx.OFFSET / self.hx.REFERENCE_UNIT if jump else 0
+            glass = self.glass
+            tare_g = self.hx.OFFSET / self.hx.REFERENCE_UNIT if jump or glass else 0
             moved = bool(jump) and self.cup.start(tare_g, t0, jump)
+            if glass and glass.gone(tare_g, start=True):    # also with the cup stop switched off
+                warning("no cup")
+                moved = True
             if not moved and self.pour_start(index):
                 ml = None       # unknown until the first readout
                 sr: float = self.scale_readout()
-                moved = bool(jump) and self.cup.see(tare_g + sr, monotonic(), jump)
+                moved = self._cup_moved(tare_g + sr, jump)
                 # below -10 g the glass was lighter or gone when the scale was tared: count from there
                 zero = sr if sr < -10 else 0
                 last_over = False
@@ -343,8 +355,12 @@ class HectorHardware(api.HectorAPI):
                 while not moved and not self._aborted.is_set():
                     t_read = monotonic()
                     sr = self.scale_readout()
-                    if jump and self.cup.see(tare_g + sr, monotonic(), jump):
+                    if self._cup_moved(tare_g + sr, jump):
                         moved = True
+                        if sr > 0 and (ml or 0) < api.FIRST_G and monotonic() - t0 > self.UNSEEN_S:
+                            # A cup came while the pump was running and nothing was weighed: what ran out may
+                            # be in it already. Better too little of this ingredient than twice as much.
+                            ml = amount
                         break
                     if zero == 0 and sr < -10:
                         warning("weight abnormality: scale balanced")
