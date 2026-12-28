@@ -44,8 +44,8 @@ def size(recipe):
     return sum(s[2] for s in recipe if s[0] == "ingr")
 
 
-def test_every_drink_fills_the_cup_to_220_ml():
-    assert {d["name"]: size(d["recipe"]) for d in drinks.drink_list if size(d["recipe"]) != 220} == {}
+def test_every_drink_fills_the_cup_to_200_ml():
+    assert {d["name"]: size(d["recipe"]) for d in drinks.drink_list if size(d["recipe"]) != 200} == {}
 
 
 def test_the_glass_stays_as_full_with_every_amount_of_alcohol():
