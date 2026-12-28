@@ -65,7 +65,7 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
                 self._dose = api.dose_result("ok" if data == 1 else "timeout")
             elif data.get("seq") == self._seq:
                 self._dose = data
-        elif topic in ("scale_readout/return", "scale_raw/return", "arm_position/return"):
+        elif topic in ("scale_readout/return", "scale_raw/return", "glass_over/return", "arm_position/return"):
             self._answers[topic] = float(payload)
         elif topic == "glass_check/return":
             self._answers[topic] = payload
@@ -79,7 +79,7 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
             self.MainTopic + "drink_start/return",
             self.MainTopic + "valve_dose/progress", self.MainTopic + "valve_dose/return",
             self.MainTopic + "scale_readout/return", self.MainTopic + "scale_raw/return", self.MainTopic + "glass_check/return",
-            self.MainTopic + "arm_position/return")])
+            self.MainTopic + "glass_over/return", self.MainTopic + "arm_position/return")])
 
     def __init__(self):
         self.client = mqtt.Client(client_id="HectorRemote")
@@ -154,6 +154,11 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
 
     def glass_anyway(self):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.glass_anyway)
+
+    def glass_over(self):
+        """Grams on the platform at the last glass_check(). None: not known, or the server does not answer."""
+        over = self._ask(mqttTopics.HardwareTopics.glass_over)
+        return over if over is not None and over == over else None
 
     def light_on(self):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.light_on)

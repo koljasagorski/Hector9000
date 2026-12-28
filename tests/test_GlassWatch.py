@@ -36,6 +36,15 @@ def bar():
     return b
 
 
+def test_what_is_in_the_cup_before_the_drink(bar):
+    """Ice, or the rest of something: the weight above the empty platform."""
+    assert GlassWatch().over() is None
+    assert bar.order(0) == "none" and bar.watch.over() == 0
+    assert bar.order(190) == "ok" and bar.watch.over() == pytest.approx(190, abs=1)
+    bar.watch.check(None)
+    assert bar.watch.over() is None         # somebody is touching it
+
+
 @pytest.mark.parametrize("cup", [5, 12, 45, 400])
 def test_no_glass_and_every_glass(bar, cup):
     assert bar.order(0) == "none" and bar.order(3) == "none"

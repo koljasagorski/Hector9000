@@ -107,3 +107,10 @@ class GlassWatch:
     def _start(self, w):
         self.level = self.glass = w
         self.poured_g, self.drink, self._new = 0, None, False
+
+    def over(self):
+        """Grams on the platform at the last check(): the cup with its ice, or with what somebody left in
+        it. None = not known. Too low when a cup was taken for the empty platform, never too high."""
+        if self.zero is None or self._last is None:
+            return None
+        return max(0.0, self._last - self.zero)

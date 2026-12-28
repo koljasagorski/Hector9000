@@ -54,7 +54,8 @@ EVENTS = {"boot": "Start", "clean": "Reinigung", "dry": "Trocknung", "pump_valve
 TAPS = {"start": "Oberfläche gestartet", "wake": "jemand kommt", "open": "Getränk angesehen", "back": "zurück",
         "order": "bestellt", "abort": "abgebrochen", "page": "geblättert", "lang": "Sprache", "theme": "Farbschema",
         "led": "LED-Modus", "calm": "ohne Blinken", "settings": "Einstellungen", "denied": "falsches Kennwort",
-        "bell": "Glocke", "guest": "mit/ohne Alkohol", "saver": "Bildschirmschoner", "wizard": "Cocktail-Wizard"}
+        "bell": "Glocke", "guest": "mit/ohne Alkohol", "saver": "Bildschirmschoner", "wizard": "Cocktail-Wizard",
+        "ice": "Eis im Becher"}
 
 
 def _local(ts):

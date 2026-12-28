@@ -1225,6 +1225,19 @@ def test_the_weight_without_tare(hw):
     assert hw.scale_steady() is None
 
 
+def test_the_weight_in_the_cup_is_told_after_the_check(server, monkeypatch):
+    weights = [1010.0]
+    monkeypatch.setattr(server.hector, "scale_steady", lambda: weights.pop(0))
+    monkeypatch.setattr(server, "glass", server.GlassWatch())
+    main = Client()
+    server.on_message(main, None, Msg("Hardware/glass_over", b"true"))
+    assert main.sent[-1][:2] == ("glass_over/return", "nan")
+    server.glass.zero = 812.1           # the empty platform, seen while the machine was idle
+    server.on_message(main, None, Msg("Hardware/glass_check", b"true"))
+    server.on_message(main, None, Msg("Hardware/glass_over", b"true"))
+    assert main.sent[-2][:2] == ("glass_check/return", "ok") and main.sent[-1][:2] == ("glass_over/return", 197.9)
+
+
 def test_a_dead_scale_never_asks_for_a_glass_and_writes_no_log(server, monkeypatch, capsys):
     def dead():
         raise RuntimeError("HX711 scale does not answer")
