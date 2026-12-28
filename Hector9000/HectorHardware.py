@@ -56,6 +56,15 @@ class HectorHardware(api.HectorAPI):
     SETTLE_S = 0.3
     LEAD_G = (-5, 25)           # limits of the lead: one odd weight must not spoil the next drinks
     ODD_G = 40                  # further from the amount than this: that was the cup, not the hose
+    # The cup holds 400 ml to the brim and must never run over, whatever the recipe, a pause or "go on" did
+    # before. Result "full": the drink ends there. What stood in the cup before the drink (ice, a rest) is not
+    # known here, that is asked before the drink.
+    FULL_G = 330                # most that one drink adds to what stood there at its first ingredient
+    # The same without the scale, in case it shows too little: a pump that runs much longer than it did for
+    # such an amount the last time stops ("timeout": people look), and no drink has the valves open longer.
+    SLOW = 2.0
+    SLOW_S = 5
+    DRINK_S = 150
 
     def __init__(self, cfg):
 
@@ -69,10 +78,12 @@ class HectorHardware(api.HectorAPI):
         self._aborted = threading.Event()   # latch: nothing is poured until clear_abort()
         self.open_valves = []               # every valve that is not known to be closed
         self.cup = CupWatch()
-        self.glass = None                   # GlassWatch of the server: without a cup nothing is poured
-
         self.lead = {}                      # valve: grams that still arrive after the stop, learned
         self.flow = {}                      # valve: grams per second the last time
+        self.fill_base = None               # weight (without tare) of the cup as it was before this drink
+        self.filled = 0.0                   # grams of this drink that were weighed
+        self.open_s = 0.0                   # so long the valves were open for this drink
+        self.glass = None                   # GlassWatch of the server: without a cup nothing is poured
         GPIO.setmode(GPIO.BOARD)
 
         # setup air pump (GPIO)
@@ -300,12 +311,15 @@ class HectorHardware(api.HectorAPI):
 
     def new_cup(self):
         self.cup.forget()
+        self.fill_base, self.filled, self.open_s = None, 0.0, 0.0
 
-    UNSEEN_S = 1.5
-
-    def _cup_moved(self, w, jump):
-        """w: grams without tare"""
-        return (bool(self.glass) and self.glass.gone(w)) or (bool(jump) and self.cup.see(w, monotonic(), jump))
+    def _room(self, w):
+        """Grams that still fit into the cup. w: grams without tare, just before an ingredient. Counts what
+        is in the cup, also what nobody weighed (the hose ran on, a pause). After a jump people have said
+        that the cup is right: then only what was weighed is known."""
+        if self.fill_base is None:
+            self.fill_base = w - self.filled
+        return self.FULL_G - max(self.filled, w - self.fill_base)
 
     @staticmethod
     def _known(learned, index, default):
@@ -320,6 +334,12 @@ class HectorHardware(api.HectorAPI):
         lead = self._lead(index, amount) + (ml - amount) * (0.5 if index in self.lead else 1)
         self.lead[index] = min(max(lead, self.LEAD_G[0]), self.LEAD_G[1])
 
+    UNSEEN_S = 1.5
+
+    def _cup_moved(self, w, jump):
+        """w: grams without tare"""
+        return (bool(self.glass) and self.glass.gone(w)) or (bool(jump) and self.cup.see(w, monotonic(), jump))
+
     def valve_dose(self, index, amount, timeout=30, cback=None, jump=0):
         """See HectorAPI. Whatever happens, the pump is off and the valve closed afterwards."""
         log("dose channel %d, amount %d" % (index, amount))
@@ -330,7 +350,7 @@ class HectorHardware(api.HectorAPI):
             return api.dose_result("error", 0)
         if not self.arm_isInOutPos():
             return api.dose_result("arm", 0)
-        result, ml, first_s, t0 = "error", 0, None, None
+        result, ml, first_s, t0, full = "error", 0, None, None, False
         try:
             self.close_valves()
             self.scale_tare()
@@ -341,7 +361,13 @@ class HectorHardware(api.HectorAPI):
             if glass and glass.gone(tare_g, start=True):    # also with the cup stop switched off
                 warning("no cup")
                 moved = True
-            if not moved and self.pour_start(index):
+            if not moved:
+                room = self._room(self.hx.OFFSET / self.hx.REFERENCE_UNIT)
+                full = room < amount
+                amount = max(0, min(amount, room))
+            flow = self._known(self.flow, index, 0)
+            slow_s = amount * self.SLOW / flow + self.SLOW_S if flow > 0 else float("inf")
+            if not moved and amount >= api.FIRST_G and self.pour_start(index):
                 ml = None       # unknown until the first readout
                 sr: float = self.scale_readout()
                 moved = self._cup_moved(tare_g + sr, jump)
@@ -406,6 +432,14 @@ class HectorHardware(api.HectorAPI):
                         error("timeout reached")
                         result = "timeout"
                         break
+                    if now - t0 > slow_s:
+                        error("valve %d is open much longer than the last time: is the scale all right?" % index)
+                        result = "timeout"
+                        break
+                    if self.open_s + now - t0 > self.DRINK_S:
+                        error("the valves were open for %d s for one drink" % self.DRINK_S)
+                        result, full = "ok", True
+                        break
                     self._aborted.wait(0.1)
                 if result == "ok":
                     self.pour_stop()
@@ -421,6 +455,9 @@ class HectorHardware(api.HectorAPI):
             if moved:       # ml: what was there before the jump, the weight now says nothing about it
                 result, ml = "jump", ml or 0
                 self.cup.forget()
+                self.fill_base = None
+            elif full and result in ("ok", "error") and not self._aborted.is_set():
+                result = "full"
         except Exception as e:
             error("dosing valve %d failed: %s: %s" % (index, type(e).__name__, e))
         finally:
@@ -428,6 +465,9 @@ class HectorHardware(api.HectorAPI):
         if result in ("error", "jump") and self._aborted.is_set():
             result = "aborted"
         log("completed reset after dosing")
+        if t0:
+            self.open_s += monotonic() - t0
+        self.filled += max(0, ml or 0)
         return api.dose_result(result, ml, monotonic() - t0 if t0 else 0.0, first_s)
 
     def _set_pwm(self, channel, on, off):
