@@ -60,6 +60,7 @@ EVENT_SECONDS = {
 }
 
 FLASH_SECONDS = 0.8    # "LEDStrip/alarm" with "once": somebody taps on the locked display
+CUP_SECONDS = 25.0     # the controller repeats the phase "cup" every 10 s; red ends without it
 
 
 def hex_to_rgb(value):
@@ -261,6 +262,8 @@ class LEDEngine:
         self.ambient = "theme"
         self.last_activity = now
         self.event = None          # dict(name, start, until, ...)
+        self._cup_start = 0.0
+        self._cup_until = -1.0     # "Is the cup in the right place?": red over the drink, which goes on below it
         self._flash_until = -1.0   # red until then, lies over everything but real work
         self.no_party = False      # this drink was aborted or failed: its "end" is no reason to celebrate
         self._random_until = -1.0
@@ -364,6 +367,7 @@ class LEDEngine:
                 self.no_party = False
                 self.start_event("dosing", now, progress=0.0, color=color or self._event_color())
             elif t == "abort":
+                self._cup_until = -1.0
                 if self.event and self.event["name"] == "dosing":     # the UI repeats it: once is enough
                     self.no_party = True
                     self.start_event("aborted", now)
@@ -371,6 +375,13 @@ class LEDEngine:
                 self.off = json.loads(payload).get("state") == "off"
             elif t == "event/step":
                 step = json.loads(payload)
+                if step.get("phase") == "cup":                  # repeated while the machine waits
+                    if now > self._cup_until:
+                        self._cup_start = now
+                    self._cup_until = now + CUP_SECONDS
+                    self.activity(now)
+                else:
+                    self._cup_until = -1.0
                 if step.get("phase") == "arm_out":
                     self.no_party = False
                 elif step.get("phase") == "aborted":
@@ -531,7 +542,9 @@ class LEDEngine:
     def frame(self, now):
         if self.event and now > self.event["until"]:
             self.event = None
-        if self.off and (not self.event or self.event["name"] in ("select", "finish", "alarm", "police")):
+        if now < self._cup_until:                   # also with the strip off: the drink is waiting for somebody
+            raw = [(255, 0, 0)] * self.count if self.calm else fx_alarm(now - self._cup_start, self.count)
+        elif self.off and (not self.event or self.event["name"] in ("select", "finish", "alarm", "police")):
             raw = [(0, 0, 0)] * self.count          # only real work (cleaning, a reboot) still shows
         elif now < self._flash_until and (not self.event or self.event["name"] in ("select", "finish")):
             # one flash, so also in calm mode and with the strip switched off

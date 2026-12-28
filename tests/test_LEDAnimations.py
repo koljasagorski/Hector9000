@@ -235,6 +235,45 @@ def test_alarm_is_steady_when_calm_and_never_hides_real_work():
         assert e.event["name"] == name
 
 
+def step(e, phase, now):
+    e.handle("Hector9000/event/step", '{"phase": "%s"}' % phase, now)
+
+
+def test_everything_blinks_red_while_the_cup_is_in_question():
+    red, black = (255, 0, 0), (0, 0, 0)
+    e = engine()
+    e.handle("Hector9000/LEDStrip/dosedrink", "0,255,0", 1)
+    e.handle("Hector9000/doseDrink/progress", "40", 2)
+    for now in (10, 20, 30):                                             # repeated while it waits
+        step(e, "cup", now)
+        e.handle("Hector9000/doseDrink/progress", "40", now + 1)
+    frames = [e.frame(30 + i / 30.0) for i in range(120)]
+    assert all(set(f) == {red, black} for f in frames)
+    for pixel in range(15):
+        flashes = [i for i in range(1, 120) if frames[i][pixel] == red != frames[i - 1][pixel]]
+        assert len(flashes) >= 6 and min(b - a for a, b in zip(flashes, flashes[1:])) >= 11
+    step(e, "pour", 40)                                                  # "Yes, go on": the drink as before
+    assert e.event["name"] == "dosing" and e.event["progress"] == 0.4
+    assert all(r == b == 0 for r, g, b in e.frame(40.1))
+
+
+def test_cup_is_steady_when_calm_shows_with_the_strip_off_and_always_ends():
+    e = engine()
+    e.handle("Hector9000/LEDStrip/calm", "1", 0)
+    e.handle("Hector9000/event/service", '{"state": "off"}', 0)
+    step(e, "cup", 1)
+    assert all(e.frame(1 + i / 30.0) == [(255, 0, 0)] * 15 for i in range(110))
+    assert e.frame(30) == [(0, 0, 0)] * 15                               # the controller is gone
+    for end in ("aborted", "arm_in", "end"):
+        step(e, "cup", 40)
+        assert e.frame(40.1) == [(255, 0, 0)] * 15
+        step(e, end, 41)
+        assert e.frame(50) == [(0, 0, 0)] * 15
+    step(e, "cup", 60)
+    e.handle("Hector9000/abort", "", 61)
+    assert e.frame(70) == [(0, 0, 0)] * 15
+
+
 def test_police_is_blue_and_white_but_below_three_flashes_per_second():
     blue, white = (0, 0, 255), (255, 255, 255)
     e = engine()

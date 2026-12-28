@@ -167,7 +167,7 @@ MQTT topics (`Hector9000/LEDStrip/…`): `theme` (retained, theme id or
 the locked display: one red flash of 0.8 s, also with the strip off or calm; neither ever hides real work),
 `police` (joke question of the WebUI in Pirate: blue and white take turns for 4 s, just as slowly, steady blue when calm),
 plus the existing `dosedrink`, `drinkfinish`, `standart`, `standby`. The server also listens
-to `Hector9000/doseDrink/progress`, `event/step`, `abort`, `pumpValve`, `cleanMe`, `dryMe`, `openAllValves`, `closeAllValves`,
+to `Hector9000/doseDrink/progress`, `event/step` (phase `cup`: red blinking as with `alarm` until the next phase, steady when calm), `abort`, `pumpValve`, `cleanMe`, `dryMe`, `openAllValves`, `closeAllValves`,
 `system/reboot`. A WLED (ESP32) output is planned as an alternative to the GPIO strip.
 
 
