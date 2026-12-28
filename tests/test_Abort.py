@@ -13,6 +13,7 @@ import types
 import pytest
 
 from Hector9000.conf.HectorConfig import config
+from Hector9000.utils.GlassWatch import GlassWatch
 
 LIMIT_S = 0.2                       # from the abort to "pump off and valve closed"
 PUMP, SENSE, DAT = config["pump"]["MOTOR"], config["arm"]["SENSE"], config["hx711"]["DAT"]
@@ -80,6 +81,8 @@ class Rig:
 
 
 class Scale:
+    OFFSET, REFERENCE_UNIT = 0.0, 1.0
+
     def __init__(self, rig):
         self.rig, self.fail, self.hang, self.reading = rig, None, None, threading.Event()
 
@@ -249,6 +252,51 @@ def test_pouring_drops_and_noise_are_no_jump(rig, hw, cup):
     for index in range(4):
         assert hw.valve_dose(index, 40, jump=20)["result"] == "ok"
         rig.ml += 12                                        # runs out of the hose afterwards
+
+
+# ------------------------------------------------------------- no cup on the scale --
+@pytest.fixture
+def bar(hw, cup):
+    """The server knows the empty platform: 0 g."""
+    hw.glass = GlassWatch()
+    hw.glass.see(0.0, 0.0)
+    hw.glass.see(0.0, 2.0)
+    return cup
+
+
+@pytest.mark.parametrize("jump", [0, 20])
+def test_nothing_is_poured_until_a_cup_stands_there(rig, hw, bar, jump):
+    bar.cup = 0.0
+    for _ in range(3):                                      # "go on" as often as they like
+        res = hw.valve_dose(3, 40, jump=jump)
+        hw.new_cup()
+        assert (res["result"], res["ml"]) == ("jump", 0)
+    assert rig.dry and rig.changes == []
+    bar.cup = 5.0                                           # light, on a scale that shows only half of it
+    assert hw.valve_dose(3, 40, jump=jump)["ok"]
+
+
+@pytest.mark.parametrize("jump", [0, 20, 40])
+@pytest.mark.parametrize("grams", [6.0, 45.0])
+def test_a_cup_that_is_lifted_stops_the_pump_at_once(rig, hw, bar, grams, jump):
+    bar.cup, rig.ml_per_s = grams, 0.0                      # before the first drop, held under the outlet
+    pour = Pour(hw, jump=jump)
+    wait_for(lambda: rig.open)
+    bar.cup, lifted = 0.0, time.monotonic()
+    assert pour.end()["result"] == "jump" and rig.dry and time.monotonic() - lifted < 0.5
+
+
+def test_a_guest_never_gets_an_ingredient_twice(rig, hw, bar):
+    """Kolja, 2026-12-28: held up before the first drop, put down late, "go on": three times the alcohol.
+    Here even the empty platform is learned wrong, so that nothing warns."""
+    hw.glass.zero, bar.cup, rig.ml_per_s = -50.0, 0.0, 0.0
+    hw.UNSEEN_S = 0.2
+    pour = Pour(hw, amount=40, jump=20)
+    wait_for(lambda: rig.open)
+    time.sleep(0.4)
+    bar.cup = 90.0                                          # the cup with what has run into it
+    res = pour.end()
+    assert (res["result"], res["ml"]) == ("jump", 40) and rig.dry     # nothing more of this ingredient
 
 
 def test_an_abort_wins_over_a_jump(rig, hw, cup):
@@ -586,6 +634,7 @@ def server(rig, monkeypatch):
     module = importlib.import_module("Hector9000.HectorServer")
     monkeypatch.setattr(module, "live", Client())
     module.abortable.set()
+    module.glass.zero = -50.0       # with a cup on the scale
     return module
 
 

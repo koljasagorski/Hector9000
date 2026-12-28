@@ -138,7 +138,7 @@ class HectorSimulator(api.HectorAPI):
             with open(os.environ.get("HECTOR_SIM_GLASS") or "") as f:
                 text = f.read().strip()
         except OSError:
-            return 0.0
+            return None
         return None if text == "moving" else float(text or 0)
 
     def scale_tare(self):
@@ -201,6 +201,8 @@ class HectorSimulator(api.HectorAPI):
     def new_cup(self):
         pass
 
+    glass = None
+
     def valve_dose(self, index, amount, timeout=30, cback=None, jump=0):
         """See HectorAPI. 10 ml per second."""
         print("dose channel %d, amount %d" % (index, amount))
@@ -209,6 +211,9 @@ class HectorSimulator(api.HectorAPI):
         if not self.arm_isInOutPos():
             return api.dose_result("arm", 0)
         t0 = t_progress = monotonic()
+        w = self.scale_steady()
+        if self.glass and w is not None and self.glass.gone(w, start=True):
+            return api.dose_result("jump", 0)
         first_s, ml = None, 0
         # tests: HECTOR_SIM_EMPTY=<file>. As long as it exists, every bottle ends after 5 ml.
         if os.path.exists(os.environ.get("HECTOR_SIM_EMPTY") or "") and amount > 5:

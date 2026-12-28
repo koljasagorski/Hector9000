@@ -226,6 +226,7 @@ def test_no_drink_without_a_glass(hector):
         time.sleep(seconds)
 
     try:
+        stands(0, 11)                               # it looks only when nothing has happened for 5 s
         stands(20)
         hector.order()
         assert hector.done()["status"] == "ok" and not hector.steps("glass")
@@ -255,7 +256,11 @@ def test_no_drink_without_a_glass(hector):
         time.sleep(1.1)
         hector.order()
         hector.wait(lambda: hector.steps("glass"), 5, "the question for a glass")
-        hector.send("dose_resume", "go")            # the scale is wrong
+        for _ in range(3):
+            hector.send("dose_resume", "go")        # nobody can say that a missing glass is fine
+            time.sleep(1.2)
+        assert not hector.steps("pour")
+        stands(20)
         assert hector.done(20)["status"] == "ok"
         hector.wait(lambda: hector.all("Hardware/ping"), 2, "the bell")
     finally:
