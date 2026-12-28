@@ -350,7 +350,7 @@ def test_a_bottle_that_gives_nothing_is_empty_until_it_is_changed(controller):
     controller.on_message(None, None, Msg("Hector9000/bottle_refilled", b"nonsense"))
     assert len(bottles(controller)) == 1 and controller.empty == {code}
     controller.on_message(None, None, Msg("Hector9000/bottle_refilled", code.encode()))
-    assert bottles(controller)[-1] == {"empty": [], "drinks": {}}
+    assert bottles(controller)[-1] == {"empty": [], "locked": [], "drinks": {}}
     assert controller.client.events(Events.TOPIC_REFILLED)[0]["code"] == code
 
 
@@ -362,7 +362,32 @@ def test_the_team_can_say_that_a_bottle_is_empty(controller):
     assert controller.empty == {code}
     assert bottles(controller)[-1]["drinks"][str(NUMBER)] == [drinks.ingredients[code][0]]
     controller.on_message(None, None, Msg("Hector9000/bottle_refilled", code.encode()))
-    assert bottles(controller)[-1] == {"empty": [], "drinks": {}}
+    assert bottles(controller)[-1] == {"empty": [], "locked": [], "drinks": {}}
+
+
+def test_a_locked_bottle_is_not_used_and_not_empty(own):
+    def lock(code, locked, retain=False):
+        msg = Msg("Hector9000/bottle_lock", json.dumps({"code": code, "locked": locked}).encode())
+        msg.retain = retain
+        own.on_message(None, None, msg)
+    code = CODES[0]
+    for bad in (("nonsense", True), (code, 1), ("", True), (["x"], True), (code, True, True)):
+        lock(*bad)
+    own.on_message(None, None, Msg("Hector9000/bottle_lock", b"rum"))
+    assert own.locked == frozenset() and not bottles(own)
+    lock(code, True)
+    said = bottles(own)[-1]
+    assert said["locked"] == [code] and said["empty"] == []
+    assert said["drinks"][str(NUMBER)] == [drinks.ingredients[code][0]]
+    assert own._load_empty("locked") == {code} and own._load_empty() == frozenset()     # after a restart
+    own.on_message(None, None, Msg("Hector9000/doseDrink", DRINK))
+    assert own.hector.dosed == [] and own.client.events(Events.TOPIC_STEP)[-1]["status"] == "aborted"
+    own.on_message(None, None, Msg("Hector9000/bottle_refilled", code.encode()))
+    assert own.locked == {code}
+    lock(code, False)
+    assert bottles(own)[-1] == {"empty": [], "locked": [], "drinks": {}}
+    own.on_message(None, None, Msg("Hector9000/doseDrink", DRINK))
+    assert own.hector.dosed
 
 
 def test_an_ingredient_that_comes_again_is_not_empty(controller):

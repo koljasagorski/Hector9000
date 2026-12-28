@@ -116,9 +116,9 @@ def dose_finished(drink_id, status, duration_s, failed=None, now=None):
 BOTTLE_TIMEOUT = "wurde nicht (vollständig) dosiert - Flasche leer oder Ventil klemmt?"
 
 
-def bottles_event(empty, missing):
-    """empty: codes, missing: drink id -> names of its empty ingredients (only drinks that miss one)."""
-    return json.dumps({"empty": sorted(empty), "drinks": {str(i): names for i, names in missing.items()}},
+def bottles_event(empty, missing, locked=()):
+    """empty, locked: codes, missing: drink id -> names of its empty or locked ingredients (only drinks that miss one)."""
+    return json.dumps({"empty": sorted(empty), "locked": sorted(locked), "drinks": {str(i): names for i, names in missing.items()}},
                       ensure_ascii=False, separators=(",", ":"))
 
 
