@@ -286,6 +286,32 @@ def test_a_cup_that_is_lifted_stops_the_pump_at_once(rig, hw, bar, grams, jump):
     assert pour.end()["result"] == "jump" and rig.dry and time.monotonic() - lifted < 0.5
 
 
+@pytest.mark.parametrize("jump", [0, 20])
+@pytest.mark.parametrize("grams", [6.0, 45.0])
+def test_lifting_the_cup_again_and_again_never_gives_more_of_it(rig, hw, bar, grams, jump):
+    """What the controller does: only the rest after every stop. The guest lifts the cup five times in one
+    ingredient, holds it under the outlet and also says "go on" while he holds it."""
+    bar.cup, up, on_scale = grams, [], bar.get_weight
+    bar.get_weight = lambda times: -bar.OFFSET if on_scale(times) is None or up else on_scale(times)
+    had, lifts = 0, 0
+    while True:
+        pour = Pour(hw, amount=120 - had, jump=jump)
+        if lifts == 5:
+            assert pour.end(10)["ok"]
+            break
+        wait_for(lambda: rig.open)
+        time.sleep(0.3)
+        up.append(1)
+        res = pour.end()
+        assert res["result"] == "jump" and rig.dry
+        had, lifts, before = had + res["ml"], lifts + 1, rig.weight()
+        hw.new_cup()
+        assert hw.valve_dose(3, 120 - had, jump=jump)["ml"] == 0 and rig.weight() == before     # "go on" in the air
+        hw.new_cup()
+        up.clear()
+    assert 120 <= rig.weight() < 150, rig.weight()             # all the liquid that ever ran
+
+
 def test_a_guest_never_gets_an_ingredient_twice(rig, hw, bar):
     """Kolja, 2026-12-28: held up before the first drop, put down late, "go on": three times the alcohol.
     Here even the empty platform is learned wrong, so that nothing warns."""
