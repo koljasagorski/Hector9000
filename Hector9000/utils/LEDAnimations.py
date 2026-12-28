@@ -245,6 +245,7 @@ class LEDEngine:
         self._bell_at = None
         self.calm = False                        # no blinking, no bell
         self.standby = False
+        self.off = False                         # Hector is switched off: dark and silent, whatever the display says
         self.column_reversed = bool(column_reversed)
         self.rng = rng or random.Random()
         self.theme = "dark"
@@ -355,6 +356,8 @@ class LEDEngine:
                 if self.event and self.event["name"] == "dosing":     # the UI repeats it: once is enough
                     self.no_party = True
                     self.start_event("aborted", now)
+            elif t == "event/service":
+                self.off = json.loads(payload).get("state") == "off"
             elif t == "event/step":
                 step = json.loads(payload)
                 if step.get("phase") == "arm_out":
@@ -403,7 +406,7 @@ class LEDEngine:
     def bell_due(self, now):
         """True when the bell should ring: now and then during the party, never during a drink
         or cleaning, and at most bell_hours after the last touch (0 = all night long)."""
-        if not self.bell_seconds or self.bell_seconds[0] <= 0 or self.event or self.calm \
+        if not self.bell_seconds or self.bell_seconds[0] <= 0 or self.event or self.calm or self.off \
                 or not self.is_party(now) \
                 or 0 < self.bell_hours * 3600 < now - self.last_activity:
             self._bell_at = None
@@ -515,7 +518,9 @@ class LEDEngine:
     def frame(self, now):
         if self.event and now > self.event["until"]:
             self.event = None
-        if now < self._flash_until and (not self.event or self.event["name"] in ("select", "finish")):
+        if self.off and (not self.event or self.event["name"] in ("select", "finish", "alarm")):
+            raw = [(0, 0, 0)] * self.count          # only real work (cleaning, a reboot) still shows
+        elif now < self._flash_until and (not self.event or self.event["name"] in ("select", "finish")):
             # one flash, so also in calm mode and with the strip switched off
             raw = [(255, 0, 0)] * self.count
         else:

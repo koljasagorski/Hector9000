@@ -336,7 +336,7 @@ def test_a_day_says_nothing_about_what_nobody_counts(store):
 
 def test_every_kind_has_a_german_name():
     from Hector9000.utils import StatsRecorder as R
-    assert set(R.ACTION_KINDS.values()) | {"boot", "power_on", "update", "doom", "service", "admin"} == set(share.EVENTS)
+    assert set(R.ACTION_KINDS.values()) | {"boot", "power_on", "update", "doom", "service", "admin", "chat"} == set(share.EVENTS)
     assert set(share.TAPS) == set(R.UI_ACTIONS) and set(share.RESULT) == set(R.RESULTS)
 
 

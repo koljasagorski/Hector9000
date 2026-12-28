@@ -50,7 +50,7 @@ RESULT = {"ok": "ok", "timeout": "Zeitlimit", "aborted": "abgebrochen", "arm": "
           "offline": "Hardware nicht verbunden", "error": "Fehler"}
 EVENTS = {"boot": "Start", "clean": "Reinigung", "dry": "Trocknung", "pump_valve": "Auslass gepumpt", "valves_open": "Ventile auf",
           "valves_close": "Ventile zu", "reboot": "Neustart", "kiosk_exit": "Kiosk verlassen", "doom": "Doom",
-          "service": "Dienst", "admin": "Admin", "power_on": "Eingeschaltet", "update": "Update"}
+          "service": "Dienst", "admin": "Admin", "chat": "Chat", "power_on": "Eingeschaltet", "update": "Update"}
 TAPS = {"start": "Oberfläche gestartet", "wake": "jemand kommt", "open": "Getränk angesehen", "back": "zurück",
         "order": "bestellt", "abort": "abgebrochen", "page": "geblättert", "lang": "Sprache", "theme": "Farbschema",
         "led": "LED-Modus", "calm": "ohne Blinken", "settings": "Einstellungen", "denied": "falsches Kennwort",

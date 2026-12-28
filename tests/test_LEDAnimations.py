@@ -372,3 +372,19 @@ def test_a_failed_drink_is_no_reason_for_a_party():
     e.handle("Hector9000/event/step", '{"phase": "arm_out"}', 9)
     e.handle("Hector9000/doseDrink/progress", "0", 9)
     assert e.event["name"] == "dosing"
+
+
+def test_switched_off_is_dark_and_silent_but_shows_real_work():
+    e = engine(idle_after=0, party_after=30, bell_seconds=(30, 30))
+    dark = [(0, 0, 0)] * e.count
+    e.handle("Hector9000/event/service", '{"state":"off"}', 0)
+    assert all(e.frame(t) == dark for t in (1, 40, 200)) and not any(e.bell_due(t) for t in range(40, 400))
+    e.handle("Hector9000/LEDStrip/ambient", "random", 401)          # the display after a restart
+    e.handle("Hector9000/LEDStrip/alarm", "once", 402)
+    assert e.frame(402.1) == dark
+    e.handle("Hector9000/cleanMe", "true", 403)
+    assert any(e.frame(403 + i / 10) != dark for i in range(20))
+    e.handle("Hector9000/event/service", '{"state":"open"}', 900)
+    assert e.frame(901) != dark
+    e.handle("Hector9000/event/service", 'nonsense', 902)
+    assert e.off is False

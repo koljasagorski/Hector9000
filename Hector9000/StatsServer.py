@@ -7,7 +7,7 @@
 #
 #     MQTT  ->  StatsRecorder  ->  stats.db (SQLite)  ->  HTTP
 #                                   |
-#                      Watchdog --> Notifier --> Matrix chat (optional)
+#                      Watchdog --> Notifier --> Matrix chat (optional), commands from there: MatrixBot
 #
 #   HTTP (default port 8080, see below for the environment):
 #     /                    public statistics page, no login, read-only
@@ -64,6 +64,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from Hector9000.utils import Events, HectorSystem, Notifier, NotifySettings, SystemHealth  # noqa: E402
+from Hector9000.utils.MatrixBot import MatrixBot  # noqa: E402
 from Hector9000.utils.Schedule import URL as SCHEDULE_URL, Schedule  # noqa: E402
 from Hector9000.utils.StatsRecorder import STALE_DOSE_S, StatsRecorder  # noqa: E402
 from Hector9000.utils.StatsShare import StatsShare, cell  # noqa: E402
@@ -106,7 +107,10 @@ MQTT_ACTIONS = {
     "dry": ("Hector9000/dryMe", "true", False),
     "open_valves": ("Hector9000/openAllValves", "true", False),
     "close_valves": ("Hector9000/closeAllValves", "true", False),
+    "update": ("Hector9000/system/update", "true", False),
+    "bell": ("Hector9000/ring", "manual", False),
 }
+TOPIC_SET_SERVICE = "Hector9000/set_service"
 TOPIC_SET_TIME = "Hector9000/system/setTime"
 BUSY_BLOCKS = ("clean", "dry", "open_valves", "reboot", "set_time")   # not while a drink is being made
 
@@ -206,6 +210,7 @@ class StatsApp:
         self.admin_remote = admin_remote      # False: /admin and /api/admin only from this machine
         self.processes = None
         self.synced = None
+        self.service = None               # Events.SERVICE_STATES as the controller says, None = not known
         self.mqtt_exposed = None          # None = not checked, [] = only local, [ports] = reachable from the network
         self._mqtt_checked = 0.0
         self.versions = None
@@ -328,6 +333,9 @@ class StatsApp:
             except Exception as e:
                 log("get_stats failed: %r" % e)
             return
+        if topic == Events.TOPIC_SERVICE:
+            state = (Events.parse(payload) or {}).get("state")
+            self.service = state if state in Events.SERVICE_STATES else None
         self.recorder.handle(topic, payload, now, retained)
 
     def overview(self, now=None):
@@ -360,12 +368,13 @@ class StatsApp:
             "notify_config": self.notify_config(),
             "messages": self.recorder.messages,
             "actions": sorted(list(MQTT_ACTIONS) + [
-                "led_mode", "refill", "set_bottle", "ack_errors", "test_notification", "set_time",
+                "led_mode", "service", "refill", "set_bottle", "ack_errors", "test_notification", "set_time",
                 "save_notify", "reset_notify", "join_matrix"]),
         }
 
     # ---------------------------------------------------------- actions ---
-    def action(self, name, args, now=None):
+    def action(self, name, args, now=None, source="admin"):
+        """source: "admin" (dashboard) or "chat" (utils/MatrixBot.py), for the list of events"""
         now = self.clock() if now is None else now
         busy = self.recorder.live.get("state") == "dosing"
         if name in BUSY_BLOCKS and busy:
@@ -373,7 +382,14 @@ class StatsApp:
         if name in MQTT_ACTIONS:
             topic, payload, retained = MQTT_ACTIONS[name]
             self.publish(topic, payload, retained)
-            self.store.add_event(now, "admin", name)
+            self.store.add_event(now, source, name)
+            return self._json({"ok": True})
+        if name == "service":
+            state = str(args.get("state", ""))
+            if state not in Events.SERVICE_STATES:
+                return self._json({"ok": False, "error": "unbekannter Zustand"}, 400)
+            self.publish(TOPIC_SET_SERVICE, state, False)
+            self.store.add_event(now, source, "service " + state)
             return self._json({"ok": True})
         if name == "led_mode":
             mode = str(args.get("mode", ""))
@@ -832,6 +848,7 @@ def main(argv=None):
         app.notifier.notify("info", "Statistik-Dienst gestartet", key="boot", source="stats")
         start_share(app)
         start_schedule(app)
+        MatrixBot(app, log=log).start()
 
     port = args.port or int(os.environ.get("HECTOR_STATS_PORT", "8080"))
     server = LimitedHTTPServer((os.environ.get("HECTOR_STATS_BIND", "0.0.0.0"), port), Handler)

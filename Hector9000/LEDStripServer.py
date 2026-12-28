@@ -33,6 +33,7 @@ TOPICS = [
     "Hector9000/LEDStrip/#",
     "Hector9000/doseDrink/progress",
     "Hector9000/event/step",
+    "Hector9000/event/service",
     "Hector9000/abort",
     "Hector9000/cleanMe",
     "Hector9000/dryMe",

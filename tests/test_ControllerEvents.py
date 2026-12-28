@@ -700,3 +700,29 @@ def test_the_check_does_not_touch_the_pause_for_an_empty_bottle(controller):
     steps = order(controller, hector)
     assert steps[-1]["status"] == "ok" and hector.calls.count("glass_check") == 1
     assert "refill" in [s["phase"] for s in steps] and "glass" not in [s["phase"] for s in steps]
+
+
+# ------------------------------------------------------- open, locked or off --
+def test_service_state_is_kept_and_stops_orders(controller):
+    saved = {}
+    controller.db.save_Setting = saved.__setitem__
+    controller.db.load_Setting = lambda name, default: saved.get(name, default)
+    assert controller._load_service() is None
+    controller._publish_service()
+    assert controller.client.sent[-1] == (Events.TOPIC_SERVICE, '{"state":null}', True)
+    for state in ("locked", "off"):
+        controller.on_message(None, None, Msg("Hector9000/set_service", state.encode()))
+        assert controller.client.sent[-1] == (Events.TOPIC_SERVICE, '{"state":"%s"}' % state, True)
+        assert controller._load_service() == state
+        controller.client.sent.clear()
+        steps = order(controller, FakeHector())
+        assert [(s["phase"], s["status"]) for s in steps] == [("end", "aborted")] and controller.hector.calls == []
+    controller.on_message(None, None, Msg("Hector9000/set_service", b"what"))
+    assert controller.service == "off"
+    controller.on_message(None, None, Msg("Hector9000/set_service", b"open"))
+    assert order(controller, FakeHector())[-1]["status"] == "ok"
+
+
+def test_broken_service_state_locks_nobody_out(controller):
+    controller.db.load_Setting = lambda name, default: "nonsense"
+    assert controller._load_service() is None

@@ -26,6 +26,7 @@
 #   More backends (e-mail, ntfy, ...) only need a send(text, level) method.
 #
 
+import http.client
 import json
 import os
 import threading
@@ -105,10 +106,11 @@ class MatrixBackend:
             self.homeserver, urllib.parse.quote(self.room, safe=""),
             urllib.parse.quote(txn, safe=""))
 
-    def _call(self, req, hint="Token/Raum prüfen"):
+    def _call(self, req, hint="Token/Raum prüfen", timeout=None, limit=65536):
+        """Returns the body. An answer longer than limit is a temporary error, never cut in half."""
         try:
-            with self._open(req, timeout=self.timeout) as resp:
-                resp.read(65536)
+            with self._open(req, timeout=timeout or self.timeout) as resp:
+                body = resp.read(limit + 1)
         except urllib.error.HTTPError as e:
             if e.code == 429:
                 retry = None
@@ -120,11 +122,29 @@ class MatrixBackend:
             if 500 <= e.code < 600:
                 raise TemporaryError("Matrix: Serverfehler %d" % e.code)
             raise PermanentError("Matrix lehnt ab (HTTP %d) - %s" % (e.code, hint))
-        except (urllib.error.URLError, OSError, TimeoutError) as e:
+        except (urllib.error.URLError, OSError, TimeoutError, http.client.HTTPException) as e:
             raise TemporaryError("Matrix nicht erreichbar: %s" % getattr(e, "reason", e))
+        if len(body) > limit:
+            raise TemporaryError("Matrix: Antwort zu lang")
+        return body
+
+    def api(self, method, path, payload=None, query=None, timeout=None, hint="Token/Raum prüfen"):
+        """Any other call of the client-server API (path parts are quoted by the caller), returns the object."""
+        url = "%s/_matrix/client/v3/%s" % (self.homeserver, path)
+        if query:
+            url += "?" + urllib.parse.urlencode(query)
+        body = self._call(self._request(url, method, payload), hint=hint, timeout=timeout, limit=1000000)
+        try:
+            data = json.loads(body.decode("utf-8", "replace") or "{}")
+        except (ValueError, RecursionError):
+            data = None
+        if not isinstance(data, dict):
+            raise TemporaryError("Matrix: unverständliche Antwort")
+        return data
 
     def _request(self, url, method, payload):
-        return urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), method=method, headers={
+        data = None if payload is None else json.dumps(payload).encode("utf-8")
+        return urllib.request.Request(url, data=data, method=method, headers={
             "Authorization": "Bearer " + self.token,
             "Content-Type": "application/json",
             "User-Agent": "Hector9000-Notifier",

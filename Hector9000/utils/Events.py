@@ -13,6 +13,7 @@
 #     Hector9000/event/bottles     retained: which bottles are empty, which drinks miss something
 #     Hector9000/event/refilled    an empty bottle was changed (code)
 #     Hector9000/event/glass       retained: is the check for an empty glass switched on
+#     Hector9000/event/service     retained: is Hector open, locked or switched off
 #     Hector9000/event/facts       retained, from the statistics: numbers for the idle screen
 #     Hector9000/event/talks       retained, from the statistics: next talks for the idle screen (utils/Schedule.py)
 #     Hector9000/get_stats         question of the display, answered on get_stats/return (see stats_answer)
@@ -33,6 +34,7 @@ TOPIC_DOSE_DONE = PREFIX + "event/dose_done"
 TOPIC_BOTTLES = PREFIX + "event/bottles"
 TOPIC_REFILLED = PREFIX + "event/refilled"
 TOPIC_GLASS = PREFIX + "event/glass"
+TOPIC_SERVICE = PREFIX + "event/service"
 TOPIC_FACTS = PREFIX + "event/facts"
 TOPIC_TALKS = PREFIX + "event/talks"
 TOPIC_GET_STATS = PREFIX + "get_stats"
@@ -42,6 +44,7 @@ TOPIC_STATUS = PREFIX + "status/"
 
 LEVELS = ("info", "warning", "error", "critical")
 PHASES = ("arm_out", "glass", "pour", "poured", "refill", "aborted", "arm_in", "end")
+SERVICE_STATES = ("open", "locked", "off")
 STATUSES = ("ok", "partial", "failed", "aborted")
 
 # nobody should be able to flood the database through MQTT
@@ -120,6 +123,12 @@ def refilled_event(code, now=None):
 
 def glass_event(on):
     return json.dumps({"check": bool(on)}, separators=(",", ":"))
+
+
+def service_event(state):
+    """state: one of SERVICE_STATES, or None as long as nobody has ever decided: then the display tells
+    what it had stored itself (before there was this event)."""
+    return json.dumps({"state": state}, separators=(",", ":"))
 
 
 def facts_event(stats):

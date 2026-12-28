@@ -1,9 +1,35 @@
-# Matrix-Chat-Bot (Benachrichtigungen bei Fehlern)
+# Matrix-Chat-Bot (Befehle und Benachrichtigungen bei Fehlern)
 
 Hector schickt eine Nachricht in einen Matrix-Raum, wenn etwas kaputtgeht: leere Flasche, Dosierfehler,
 ein Dienst fehlt, Pi zu heiß, SD-Karte voll, Unterspannung. Ohne Konfiguration schreibt der Notifier
-die Nachrichten nur ins Log. Der Bot **sendet nur**; Befehle aus dem Chat sind vorbereitet, aber nicht gebaut
-(siehe unten).
+die Nachrichten nur ins Log. Mit demselben Konto und im selben Raum hört Hector auf **Befehle**:
+
+## Befehle
+
+| Befehl | Wer | Wirkung |
+|---|---|---|
+| `!hilfe` | alle | Liste der Befehle |
+| `!status` | alle | geöffnet/gesperrt/aus, laufender Drink, fehlende Dienste, Laufzeit, Temperatur |
+| `!statistik` | alle | Drinks und Liter heute und insgesamt, die beliebtesten |
+| `!flaschen` | alle | geschätzte Füllstände |
+| `!sperren` / `!entsperren` | Moderatoren | dasselbe wie „Außer Betrieb“ in den Einstellungen am Display |
+| `!aus` / `!an` | Moderatoren | gesperrt, dazu Display schwarz, LEDs dunkel, Glocke stumm / alles zurück |
+| `!glocke`, `!update` | Moderatoren | einmal läuten / neue Version suchen und einspielen |
+| `!neustart`, dann `!neustart ja` | Moderatoren | Raspberry Pi neu starten, nicht während ein Drink entsteht |
+
+Statt `!status` geht auch `Hector status`. Der Code steht in `utils/MatrixBot.py` (Thread im Statistikdienst).
+
+* **Wer steuern darf**, wird im Raum festgelegt: alle mit mindestens Moderator-Rechten (Power-Level 50) und die Ersteller
+  des Raums. Der Bot fragt das vor jedem Befehl beim Homeserver ab; ohne Antwort lehnt er ab. Eine hohe Standard-Rolle
+  für alle zählt nicht, nur namentlich eingetragene Personen. Ein Raum darf deshalb öffentlich sein.
+* **Kein Ausschenken, Pumpen oder Reinigen aus dem Chat**: von dort sieht niemand, ob ein Glas oder eine Hand darunter ist.
+* **„Aus“ ist Bereitschaft.** Der Raspberry Pi läuft weiter, sonst könnte `!an` ihn nicht mehr erreichen. Am Display
+  weckt eine Berührung für 30 Sekunden den Sperrbildschirm; in den Einstellungen lässt sich Hector dann auch dort einschalten.
+* Der Zustand (`open`, `locked`, `off`) gehört dem Controller: `Hector9000/set_service` ändert ihn, `Hector9000/event/service`
+  (retained) sagt ihn allen, er übersteht einen Neustart. Bestellungen lehnt der Controller dann selbst ab.
+* Was geschrieben wurde, während der Bot weg war, führt er nie aus, ebenso nichts, was älter als zwei Minuten ist.
+  Höchstens 10 Befehle pro Minute und Person und 40 im Raum. Er antwortet mit `m.notice`, darauf reagieren andere Bots nicht.
+* Der Bot tritt dem Raum selbst bei und setzt seinen Anzeigenamen auf „Hector9000“.
 
 ## Einrichten im Admin-Dashboard (empfohlen)
 
@@ -83,9 +109,7 @@ Der Token wird weder geloggt noch im Admin-Dashboard angezeigt (`Notifier.status
   Backoff wiederholt; HTTP 429 wird mit `retry_after` beachtet. Ein falscher Token oder Raum gilt als
   dauerhafter Fehler und wird im Dashboard angezeigt.
 
-## Erweiterungspfad: Befehle aus dem Chat
+## Erweitern
 
-Nicht gebaut. Ein späterer eigener Dienst (`MatrixBot`) könnte per `/sync` mitlesen und nur Nachrichten von
-einer **festen Liste erlaubter Matrix-IDs** in MQTT-Aktionen übersetzen (`status`, `flasche aufgefüllt`,
-`fehler quittieren`). Nie Aktionen ohne Absenderprüfung, nie Dosieren/Neustart aus dem Chat ohne Bestätigung.
-Weitere Ausgabewege (E-Mail, ntfy, …) brauchen nur ein Objekt mit `send(text, level, txn)`.
+Neue Befehle: ein Eintrag in `COMMANDS` und ein Zweig in `MatrixBot.answer()`; alles, was nicht in `PUBLIC` steht, verlangt
+Moderator-Rechte. Weitere Ausgabewege (E-Mail, ntfy, …) brauchen nur ein Objekt mit `send(text, level, txn)`.

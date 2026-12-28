@@ -54,6 +54,7 @@ class HectorController:
     GLASS_S = 90
     GLASS_TELL_S = 5
     glass_on = True
+    service = None          # Events.SERVICE_STATES, None: never decided
     empty = frozenset()     # codes of the bottles from which nothing came, until they are changed
 
     @staticmethod
@@ -74,6 +75,7 @@ class HectorController:
         self.db = db.Database()
         self.empty = self._load_empty()
         self.glass_on = self._load_glass()
+        self.service = self._load_service()
         self.alcohol = self._load_alcohol()
         drinks.set_alcohol(self.alcohol)
         drinks.set_own(self._load_own()["drinks"])
@@ -136,6 +138,7 @@ class HectorController:
         self._publish_event(Events.TOPIC_STATUS + "controller", "online", retain=True)
         self._publish_bottles()
         self._publish_glass()
+        self._publish_service()
         if self.LED:
             self.hector.standart(type=3)
 
@@ -198,6 +201,30 @@ class HectorController:
             except Exception as e:      # it counts until the next start
                 self.report_error("controller", "Glasprüfung nicht gespeichert: %s" % e)
         self._publish_glass()
+
+    # Open, locked or off: one state for the display, the LED strip and the chat (utils/MatrixBot.py).
+    def _load_service(self):
+        try:
+            state = self.db.load_Setting("service", "")
+        except Exception as e:
+            warning("service state not loaded: %s" % e)
+            return None
+        return state if state in Events.SERVICE_STATES else None
+
+    def _publish_service(self):
+        self._publish_event(Events.TOPIC_SERVICE, Events.service_event(self.service), retain=True)
+
+    def _do_set_service(self, msg):
+        state = msg.payload.decode("utf-8", "replace")
+        if getattr(msg, "retain", False) or state not in Events.SERVICE_STATES:
+            warning("ignored set_service")
+        else:
+            self.service = state
+            try:
+                self.db.save_Setting("service", state)
+            except Exception as e:      # it counts until the next start
+                self.report_error("controller", "Sperre nicht gespeichert: %s" % e)
+        self._publish_service()
 
     def _load_alcohol(self):
         try:
@@ -414,6 +441,11 @@ class HectorController:
             warning("ignored a retained doseDrink")     # it would pour again at every restart
             return
         drinkid = int(msg.payload)
+        if self.service in ("locked", "off"):       # the display offers no drinks then, this is for all others
+            warning("ignored doseDrink: Hector is " + self.service)
+            self._publish_event(Events.TOPIC_STEP, Events.step_event(
+                "end", drinkid, drinks.by_number(drinkid)["name"], 0, status="aborted"))
+            return
         started = time.time()
         failed = []
         status = "failed"
@@ -621,6 +653,8 @@ class HectorController:
                 self._do_bottle_refilled(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_glass_check:
                 self._do_set_glass_check(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_service:
+                self._do_set_service(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_alcohol:
                 self._do_set_alcohol(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_own_drinks:

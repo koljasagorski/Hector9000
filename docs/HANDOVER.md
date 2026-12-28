@@ -33,7 +33,7 @@ WebUI (Chromium-Kiosk, 800x480 Touch)  --MQTT/WebSocket 9001-->  Mosquitto  <--M
 | Kongress-Design, LED-Modi, Neustart/Vollbild verlassen | WebUI + Backend | `README.md` (beide Repos) |
 | LED-Animationen | `Hector9000/LEDStripServer.py`, `utils/LEDAnimations.py` | `README.md` |
 | **Statistik-Seite und Admin-Dashboard** | `Hector9000/StatsServer.py`, `utils/Stats*.py`, `web/` | [`stats.md`](stats.md) |
-| **Matrix-Chat-Bot** (Meldungen bei Fehlern; Einrichtung im Dashboard-Reiter „Chat“) | `utils/Notifier.py`, `utils/NotifySettings.py`, `utils/Watchdog.py` | [`matrix.md`](matrix.md) |
+| **Matrix-Chat-Bot** (Befehle aus dem Chat, Meldungen bei Fehlern; Einrichtung im Dashboard-Reiter „Chat“) | `utils/MatrixBot.py`, `utils/Notifier.py`, `utils/NotifySettings.py`, `utils/Watchdog.py` | [`matrix.md`](matrix.md) |
 | **Ereignisse über MQTT** | `utils/Events.py`, `HectorController.py` | siehe unten |
 | **Doom-Osterei** (Cocktail „Doom“ starten) | WebUI `doom/`, `js/hector9000.js` | WebUI `doom/README.md` |
 | **Schlankes OS** (Raspberry Pi OS Lite, systemd, cage) | `deploy/` | [`../deploy/README.md`](../deploy/README.md), [`plans/2026-11-14-slim-os.md`](plans/2026-11-14-slim-os.md) |
@@ -220,6 +220,17 @@ nimmt das selbst an (nicht der Controller), fährt den Arm nach vorn, schließt 
 `on` kommt erst, wenn der Arm vorn ist; meldet der Sensor das nicht, wird nicht gepumpt (`error`). Nach `off` tropft es noch `PUMP_DRIP_S` = 1 s ab,
 dann fährt der Arm zurück, auch nach Stopp oder Fehler. Die Waage wird nicht gebraucht. Verlassen der Ansicht stoppt ebenfalls.
 
+### Offen, gesperrt, aus und der Matrix-Bot (2026-12-28)
+
+Der Controller führt den Zustand (`set_service`, `event/service` retained, Datenbank-Einstellung `service`) und lehnt
+Bestellungen ab, wenn er nicht `open` ist. Display (`js/service.js`), LED-Streifen und Chat richten sich danach. Steht noch
+nichts in der Datenbank (`null`), meldet das Display einmal, was es selbst gespeichert hatte: eine Sperre von früher bleibt.
+Der Bot (`utils/MatrixBot.py`, Thread in `StatsServer.py`) ist in [`matrix.md`](matrix.md) beschrieben. Raum:
+`#hector9000:matrix.c3re.de` (öffentlich, unverschlüsselt, offen für andere Homeserver; private Räume verschlüsselt dieser
+Server zwangsweise, dort könnte der Bot nichts lesen). Raumversion 12: Der Ersteller hat alle Rechte, steht aber nicht in
+`m.room.power_levels`. Der Token liegt nur auf dem Pi in `notify.json`. Weil der Raum öffentlich ist, steht die
+Mindest-Stufe für Fehlermeldungen dort auf `critical`.
+
 ## 5. Regeln und Entscheidungen
 
 * **GitHub in beide Richtungen aktuell halten:** zu Beginn `git fetch --prune`, Upstream vergleichen, fremde oder
@@ -288,9 +299,7 @@ das `pkill -f` des Kiosk-Skripts den Test selbst.
    Provisionierungsskript zeigt auf `koljasagorski/Hector9000WebUI`, Branch `feature/congress-design`. Ist das Repo privat,
    schlägt der Klon fehl.
 7. Matrix-Bot: Die Einstellungen (Homeserver, Raum, Token, Stufe, Typ) und „Raum beitreten“ gibt es im Dashboard-Reiter
-   „Chat“, gespeichert in `notify.json` im Zustandsordner (Vorrang vor `hector.env`). Befehle aus dem Chat sind nur
-   vorbereitet (`matrix.md`, Erweiterungspfad). Es gibt noch keinen Matrix-Zugang und keinen echten Sendetest gegen einen
-   Homeserver (die Tests prüfen Anfrageform und Fehlerfälle mit einem Ersatz für das Netz).
+   „Chat“, gespeichert in `notify.json` im Zustandsordner (Vorrang vor `hector.env`). Befehle: Abschnitt 4c.
 8. **Sicherheit, noch offen:** Das Admin-Dashboard läuft über Klartext-HTTP und ist standardmäßig aus dem Netz erreichbar
    (`HECTOR_ADMIN_REMOTE=0` + SSH-Tunnel oder TLS-Proxy davor). Die Sperre der MQTT-Ports auf dem alten Pi greift erst mit Lauf 3 (nächster Boot).
    Ein Pi mit eigenem Benutzer pro Dienst (Image) ist nur im Container/QEMU geprüft.
