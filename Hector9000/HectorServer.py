@@ -138,6 +138,15 @@ def do_glass_check():
         return "unknown"
 
 
+def do_glass_over():
+    try:
+        over = glass.over()
+        return "nan" if over is None else round(over, 1)
+    except Exception as e:
+        error("glass over: %s" % e)
+        return "nan"
+
+
 def do_scale_raw():
     try:
         raw = hector.scale_raw()
@@ -429,6 +438,8 @@ def handle_message(client, msg):
         glass.anyway()
     elif topic == mqttTopics.HardwareTopics.scale_raw:
         client.publish(MainTopic + topic + "/return", do_scale_raw())
+    elif topic == mqttTopics.HardwareTopics.glass_over:
+        client.publish(MainTopic + topic + "/return", do_glass_over())
     elif topic == mqttTopics.HardwareTopics.scale_ref:
         do_scale_ref(msg.payload)
     elif topic == mqttTopics.HardwareTopics.scale_tare:

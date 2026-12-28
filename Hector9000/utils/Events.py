@@ -77,8 +77,9 @@ def step_event(phase, drink_id, drink, steps, step=0, ing=None, dosed=None, stat
     status: how the drink ended (end). A bottle that runs empty: poured, refill (repeated while the
     machine waits), then pour and poured again for the rest; had: ml that were in the glass before.
     The weight jumps: poured (result jump), cup (repeated while the machine waits; had as above), then as above.
-    No empty glass: arm_out, glass (repeated while the machine waits; glass: "none" or "full", the last
-    drink is still there), then arm_out again or aborted."""
+    No empty glass: arm_out, glass (repeated while the machine waits; glass: "none", "full": the last
+    drink is still there, or "heavy": ice or a rest in the cup leaves no room for this drink), then
+    arm_out again or aborted."""
     if phase not in PHASES:
         raise ValueError("unknown phase %r" % phase)
     data = {"phase": phase, "drink_id": int(drink_id), "drink": _text(drink),

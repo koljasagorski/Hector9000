@@ -836,6 +836,56 @@ def test_nobody_brings_a_glass(controller):
     assert controller.client.events(Events.TOPIC_ERROR) == []
 
 
+# ------------------------------------------------- ice, or a cup that is half full --
+class IceHector(GlassHector):
+    """A cup is there. Tells the grams on the platform one after the other, the last ones for ever."""
+
+    def __init__(self, *overs, **k):
+        super().__init__("ok", **k)
+        self.overs = list(overs)
+
+    def glass_over(self):
+        self.calls.append("glass_over")
+        return self.overs.pop(0) if len(self.overs) > 1 else self.overs[0]
+
+
+def test_how_much_may_be_in_the_cup(controller):
+    assert controller._room([{"ml": 150}, {"ml": 50}]) is None      # grams of a scale nobody calibrated
+    controller.scale_ref = 1100.0
+    assert controller._room([{"ml": 150}, {"ml": 50}]) == 230       # a cup of 60 g with 170 g of ice
+    assert controller._room([{"ml": 300}]) == 130
+
+
+@pytest.mark.parametrize("ref, over", [(None, 900), (1100.0, None), (1100.0, 150)])
+def test_ice_that_leaves_room_stops_nothing(controller, ref, over):
+    controller.scale_ref = ref
+    steps = order(controller, IceHector(over))
+    assert steps[-1]["status"] == "ok" and "glass" not in [s["phase"] for s in steps]
+    assert ("glass_over" in controller.hector.calls) is bool(ref)
+
+
+def test_a_cup_that_is_too_full_waits_until_something_is_taken_out(controller):
+    controller.scale_ref = 1100.0
+    hector = IceHector(900, 900, 120, 120)
+    steps = order(controller, hector)
+    assert [s["phase"] for s in steps[:4]] == ["arm_out", "glass", "arm_out", "pour"]
+    assert steps[1]["glass"] == "heavy" and steps[-1]["status"] == "ok" and "glass_anyway" not in hector.calls
+    assert hector.calls.index("arm_out") > max(i for i, c in enumerate(hector.calls) if c == "glass_over")
+
+
+def test_a_heavy_glass_is_no_full_cup_people_can_say_go(controller):
+    controller.scale_ref = 1100.0
+    hector = IceHector(900, answers=[None, "go"])
+    steps = order(controller, hector)
+    assert steps[1]["glass"] == "heavy" and steps[-1]["status"] == "ok" and "glass_anyway" in hector.calls
+
+
+def test_nobody_empties_the_cup(controller):
+    controller.scale_ref, controller.GLASS_S = 1100.0, 0.05
+    steps = order(controller, IceHector(900))
+    assert steps[-1]["status"] == "aborted" and controller.hector.dosed == []
+
+
 def test_the_check_can_be_switched_off(controller):
     saved = {}
     controller.db.save_Setting = saved.__setitem__

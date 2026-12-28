@@ -44,6 +44,7 @@ class HardwareTopics:
     scale_readout = "scale_readout"
     glass_check = "glass_check"         # answer: see GlassWatch.check()
     glass_anyway = "glass_anyway"       # start although the check found no empty glass
+    glass_over = "glass_over"           # answer: grams on the platform at the last glass_check, "nan" = not known
     scale_tare = "scale_tare"
     scale_raw = "scale_raw"             # answer: what the chip counts, "nan" = moving or dead
     scale_ref = "scale_ref"             # counts per gram from the calibration, retained, instead of hx711.ref

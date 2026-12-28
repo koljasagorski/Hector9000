@@ -54,6 +54,13 @@ class HectorController:
     # No empty glass: so long the drink waits for one (or for "anyway"), then it is off.
     GLASS_S = 90
     GLASS_TELL_S = 5
+    # Does the drink still fit? The machine has no ice, people put it into the cup before they order, and
+    # some come with a cup that is half full. One gram of ice or drink takes about one millilitre. Nobody
+    # knows what the cup itself weighs, so this is an estimate: people can say "go", see _wait_glass().
+    CUP_ML = 400            # the cups of the bar, to the brim
+    CUP_SPARE_ML = 30       # stays free
+    CUP_G = 60              # an empty cup is not heavier
+    GLASS_STOPS = ("none", "full", "heavy")
     glass_on = True
     # The weight jumps by so many grams while a drink is poured: the pump stops and the drink waits for "go".
     # Nobody there for REFILL_S: it is off, nothing is poured without a cup. 0 = never stop.
@@ -632,7 +639,7 @@ class HectorController:
             return "failed"
         if self.hector.is_aborted():
             return "aborted"
-        if self._wait_glass(step) == "aborted":
+        if self._wait_glass(step, self._room(plan)) == "aborted":
             return "aborted"
         if self.LED:
             color = drinks.color_of(drink)
@@ -700,20 +707,36 @@ class HectorController:
             return "failed"
         return "partial" if failed else "ok"
 
-    def _wait_glass(self, step):
+    def _room(self, plan):
+        """Grams that may stand on the scale before this drink, None = do not look. Only with a calibrated
+        scale: grams that are no grams must not keep anybody from the drink."""
+        if not self.scale_ref:
+            return None
+        return self.CUP_ML - self.CUP_SPARE_ML - sum(i["ml"] for i in plan) + self.CUP_G
+
+    def _glass_state(self, room):
+        """GlassWatch.check(), and "heavy": a cup is there, but with more in it than leaves room for the drink."""
+        state = self.hector.glass_check()
+        if room is not None and state in ("ok", "unknown"):
+            over = self.hector.glass_over()
+            if over is not None and over > room:
+                return "heavy"
+        return state
+
+    def _wait_glass(self, step, room=None):
         """Before anything moves: is there an empty glass? Only a clear "no" stops the drink. "aborted"
         or None. The people can always say "go": the scale may be wrong."""
         if not self.glass_on:
             return None
         for _ in range(3):
-            state = self.hector.glass_check()
+            state = self._glass_state(room)
             if state != "unsteady":
                 break
-        if state not in ("none", "full"):
+        if state not in self.GLASS_STOPS:
             return None
         end, told, told_at, good, first = time.monotonic() + self.GLASS_S, None, 0.0, 0, True
         while time.monotonic() < end:
-            seen = state if state in ("none", "full") else told
+            seen = state if state in self.GLASS_STOPS else told
             if seen != told or time.monotonic() - told_at >= self.GLASS_TELL_S:
                 told, told_at = seen, time.monotonic()
                 step("glass", glass=told)
@@ -724,8 +747,8 @@ class HectorController:
             if answer:
                 self.hector.glass_anyway()
                 break
-            state = self.hector.glass_check()
-            good = good + 1 if state not in ("none", "full", "unsteady") else 0
+            state = self._glass_state(room)
+            good = good + 1 if state not in self.GLASS_STOPS + ("unsteady",) else 0
             if good == 2:               # twice: the hand is gone
                 break
         else:
