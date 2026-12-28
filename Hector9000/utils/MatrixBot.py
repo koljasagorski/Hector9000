@@ -7,16 +7,18 @@
 #   "Chat", or hector.env) and no extra libraries. See docs/matrix.md.
 #
 #     !hilfe !status !statistik !flaschen                      everybody in the room
-#     !sperren !entsperren !aus !an !glocke !update !neustart  only moderators and admins of the room
+#     !sperren !entsperren !aus !an !glocke !update !neustart  everybody in the room as well; with
+#                                HECTOR_MATRIX_CONTROL=moderators only moderators and admins of the room
 #
-#   The room is public, so:
-#     - who may control Hector is asked from the server for every single command; no answer = no,
+#   Everybody who can write in the room controls Hector, so:
+#     - with HECTOR_MATRIX_CONTROL=moderators the rights are asked from the server for every command; no answer = no,
 #     - a message only picks an entry of COMMANDS, its text never goes any further,
 #     - nothing pours, pumps or cleans from the chat: nobody can see from there if a glass or a hand is below,
 #     - what was written while the bot was away is never carried out, so a restart cannot repeat itself.
 #
 
 import json
+import os
 import re
 import threading
 import time
@@ -56,7 +58,7 @@ HELP = """Das kann ich:
 !status – wie es mir geht
 !statistik – was ich gemixt habe
 !flaschen – was noch in den Flaschen ist
-Nur für Moderatoren dieses Raums:
+Steuern:
 !sperren / !entsperren – keine Bestellungen annehmen / wieder annehmen
 !aus / !an – Display, LEDs und Glocke aus und gesperrt / wieder da
 !glocke – einmal läuten
@@ -240,6 +242,8 @@ class MatrixBot:
         return True
 
     def _may_control(self, sender):
+        if os.environ.get("HECTOR_MATRIX_CONTROL", "all").strip().lower() != "moderators":
+            return True               # everybody who can write in the room
         room = "rooms/%s/state/" % self._quote(self.backend.room)
         create = self.backend.api("GET", room + "m.room.create", query={"format": "event"})
         return may_control(sender, create, self.backend.api("GET", room + "m.room.power_levels"))

@@ -12,16 +12,19 @@ die Nachrichten nur ins Log. Mit demselben Konto und im selben Raum hört Hector
 | `!status` | alle | geöffnet/gesperrt/aus, laufender Drink, fehlende Dienste, Laufzeit, Temperatur |
 | `!statistik` | alle | Drinks und Liter heute und insgesamt, die beliebtesten |
 | `!flaschen` | alle | geschätzte Füllstände, leere Flaschen |
-| `!sperren` / `!entsperren` | Moderatoren | dasselbe wie „Außer Betrieb“ in den Einstellungen am Display |
-| `!aus` / `!an` | Moderatoren | gesperrt, dazu Display schwarz, LEDs dunkel, Glocke stumm / alles zurück |
-| `!glocke`, `!update` | Moderatoren | einmal läuten / neue Version suchen und einspielen |
-| `!neustart`, dann `!neustart ja` | Moderatoren | Raspberry Pi neu starten, nicht während ein Drink entsteht |
+| `!sperren` / `!entsperren` | alle | dasselbe wie „Außer Betrieb“ in den Einstellungen am Display |
+| `!aus` / `!an` | alle | gesperrt, dazu Display schwarz, LEDs dunkel, Glocke stumm / alles zurück |
+| `!glocke`, `!update` | alle | einmal läuten / neue Version suchen und einspielen |
+| `!neustart`, dann `!neustart ja` | alle | Raspberry Pi neu starten, nicht während ein Drink entsteht |
 
 Statt `!status` geht auch `Hector status`. Der Code steht in `utils/MatrixBot.py` (Thread im Statistikdienst).
 
-* **Wer steuern darf**, wird im Raum festgelegt: alle mit mindestens Moderator-Rechten (Power-Level 50) und die Ersteller
-  des Raums. Der Bot fragt das vor jedem Befehl beim Homeserver ab; ohne Antwort lehnt er ab. Eine hohe Standard-Rolle
-  für alle zählt nicht, nur namentlich eingetragene Personen. Ein Raum darf deshalb öffentlich sein.
+* **Wer steuern darf:** alle, die im Raum schreiben können. Ist der Raum öffentlich, kann also jeder beitreten und
+  Hector sperren, ausschalten, aktualisieren oder neu starten; wer das nicht will, macht den Raum „nur auf Einladung“.
+  Mit `HECTOR_MATRIX_CONTROL=moderators` in `/etc/hector9000/hector.env` (danach Stats-Dienst neu starten) dürfen wieder
+  nur Personen mit mindestens Moderator-Rechten (Power-Level 50) und die Ersteller des Raums steuern. Der Bot fragt das
+  dann vor jedem Befehl beim Homeserver ab; ohne Antwort lehnt er ab. Eine hohe Standard-Rolle für alle zählt nicht,
+  nur namentlich eingetragene Personen.
 * **Kein Ausschenken, Pumpen oder Reinigen aus dem Chat**: von dort sieht niemand, ob ein Glas oder eine Hand darunter ist.
 * **„Aus“ ist Bereitschaft.** Der Raspberry Pi läuft weiter, sonst könnte `!an` ihn nicht mehr erreichen. Am Display
   weckt eine Berührung für 30 Sekunden den Sperrbildschirm; in den Einstellungen lässt sich Hector dann auch dort einschalten.
@@ -89,6 +92,7 @@ dann gilt wieder `hector.env`. Der Haken „Fehler in den Matrix-Chat senden“ 
 | `HECTOR_MATRIX_ROOM` | – | Raum-ID |
 | `HECTOR_MATRIX_TOKEN` | – | Zugangstoken des Bots |
 | `HECTOR_NOTIFY_LEVEL` | `warning` | `info`, `warning`, `error`, `critical`: alles darunter wird nicht gesendet |
+| `HECTOR_MATRIX_CONTROL` | `all` | `moderators`: Steuerbefehle nur für Moderatoren und Ersteller des Raums |
 | `HECTOR_MATRIX_MSGTYPE` | `m.text` | `m.notice` ist für Bots üblich und löst bei vielen Clients keine Benachrichtigung aus |
 
 Der Token wird weder geloggt noch im Admin-Dashboard angezeigt (`Notifier.status()` enthält ihn nie).
@@ -124,4 +128,4 @@ Der Dosierfehler „Flasche leer oder Ventil klemmt?“ steht nur im Dashboard: 
 ## Erweitern
 
 Neue Befehle: ein Eintrag in `COMMANDS` und ein Zweig in `MatrixBot.answer()`; alles, was nicht in `PUBLIC` steht, verlangt
-Moderator-Rechte. Weitere Ausgabewege (E-Mail, ntfy, …) brauchen nur ein Objekt mit `send(text, level, txn)`.
+mit `HECTOR_MATRIX_CONTROL=moderators` Moderator-Rechte. Weitere Ausgabewege (E-Mail, ntfy, …) brauchen nur ein Objekt mit `send(text, level, txn)`.
