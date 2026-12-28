@@ -122,11 +122,12 @@ poured until the next drink starts. `HectorController.py` publishes what is bein
 
 | Topic | Payload |
 |---|---|
-| `Hector9000/event/step` | `phase`: `arm_out`, (`glass` while it waits for an empty glass, with `glass`: `none` or `full`), then `pour` and `poured` per ingredient, (`aborted`), `arm_in`, `end`; with ingredient, position, planned and measured ml, result |
+| `Hector9000/event/step` | `phase`: `arm_out`, (`glass` while it waits for an empty glass, with `glass`: `none` or `full`), then `pour` and `poured` per ingredient, (`cup` while it waits because the weight has jumped), (`aborted`), `arm_in`, `end`; with ingredient, position, planned and measured ml, result |
 | `Hector9000/Hardware/valve_dose/progress` | about twice a second while pouring: `{"valve":4,"ml":17,"target":40,"s":2.1}` |
 | `Hector9000/get_positions` | answer on `/return`: which bottle is on which position (1 to 12), and what could be connected instead (`choices`) |
 | `Hector9000/set_position` | `{"position": 7, "code": "pine"}`: another bottle is there now (`""` = none), kept in the database; the menu follows at once |
 | `Hector9000/set_glass_check` | `1` or `0`: look for an empty glass before every drink (kept in the database, on by default); `Hector9000/event/glass` tells the state (retained) |
+| `Hector9000/set_cup_stop` | `0`, `10`, `20` (default) or `40`: grams by which the weight may jump while a drink is poured; more stops the pump until `Hector9000/dose_resume` with `go`. `0` switches it off. Kept in the database, told as `jump` on `Hector9000/event/glass` |
 | `Hector9000/set_service` | `open`, `locked` (no orders) or `off` (also dark and silent), kept in the database; `Hector9000/event/service` tells the state (retained), `{"state":null}` if nobody has decided yet |
 | `Hector9000/set_alcohol` | `{"name": "Gin & Tonic", "ml": {"gin": 35}}`: how much of its spirits a drink gets (5 to 100 ml for a 400 ml cup), kept in the database; the other ingredients make up for the difference, so the glass stays as full; answer with `ok` on `/return` |
 | `Hector9000/get_own_drinks` | answer on `/return`: the drinks made on the display, the connected bottles and the limits |

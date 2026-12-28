@@ -94,7 +94,8 @@ class UI:
 def hector(tmp_path_factory):
     cwd = tmp_path_factory.mktemp("hector")         # h9k.db is created in the working directory
     env = dict(os.environ, PYTHONPATH=ROOT, PYTHONUNBUFFERED="1", HECTOR_SIM="1", HECTOR_SIM_SPEED="10",
-               HECTOR_SIM_EMPTY=str(cwd / "empty"), HECTOR_SIM_GLASS=str(cwd / "glass"))
+               HECTOR_SIM_EMPTY=str(cwd / "empty"), HECTOR_SIM_GLASS=str(cwd / "glass"),
+               HECTOR_SIM_JUMP=str(cwd / "jump"))
     logs = {name: open(str(cwd / name), "w+") for name in ("server.log", "controller.log")}
     ui = UI()
     procs = [subprocess.Popen(cmd, cwd=str(cwd), env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -179,6 +180,39 @@ def test_an_empty_bottle_waits_for_people(hector):
     finally:
         if os.path.exists(empty):
             os.remove(empty)
+
+
+def test_a_moved_cup_waits_for_people(hector):
+    """The real server and controller: stop, nothing without "go", then only the rest."""
+    jump = os.path.join(hector.cwd, "jump")
+    open(jump, "w").close()
+    try:
+        hector.order()
+        hector.wait(lambda: hector.steps("cup"), 12, "cup")
+        time.sleep(1.5)
+        assert len(hector.steps("pour")) == 1 and not hector.steps("arm_in")
+        os.remove(jump)
+        hector.send("dose_resume", "go")
+        assert hector.done(20)["status"] == "ok" and hector.all("event/error") == []
+        first = [s for s in hector.steps("poured") if s["step"] == 1]
+        assert [s["result"] for s in first] == ["jump", "ok"] and sum(s["poured_ml"] for s in first) == ML[0]
+        hector.wait(lambda: hector.all("Hardware/ping"), 2, "the bell")
+        open(jump, "w").close()
+        hector.order()
+        hector.wait(lambda: hector.steps("cup"), 12, "cup")
+        hector.abort_like_the_ui()
+        assert hector.done()["status"] == "aborted" and len(hector.steps("pour")) == 1
+        os.remove(jump)
+        hector.send("set_cup_stop", "0")
+        open(jump, "w").close()
+        time.sleep(1.1)
+        hector.order()
+        assert hector.done(20)["status"] == "ok" and not hector.steps("cup")
+        hector.wait(lambda: hector.all("Hardware/ping"), 2, "the bell")
+    finally:
+        hector.send("set_cup_stop", "20")
+        if os.path.exists(jump):
+            os.remove(jump)
 
 
 def test_no_drink_without_a_glass(hector):

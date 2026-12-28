@@ -12,7 +12,7 @@
 #     Hector9000/event/dose_done   a drink ended (ok / partial / failed / aborted)
 #     Hector9000/event/bottles     retained: which bottles are empty, which drinks miss something
 #     Hector9000/event/refilled    an empty bottle was changed (code)
-#     Hector9000/event/glass       retained: is the check for an empty glass switched on
+#     Hector9000/event/glass       retained: is the check for an empty glass switched on, which jump of the weight stops
 #     Hector9000/event/service     retained: is Hector open, locked or switched off
 #     Hector9000/event/facts       retained, from the statistics: numbers for the idle screen
 #     Hector9000/event/talks       retained, from the statistics: next talks for the idle screen (utils/Schedule.py)
@@ -43,7 +43,7 @@ TOPIC_DOOM = PREFIX + "event/doom"
 TOPIC_STATUS = PREFIX + "status/"
 
 LEVELS = ("info", "warning", "error", "critical")
-PHASES = ("arm_out", "glass", "pour", "poured", "refill", "aborted", "arm_in", "end")
+PHASES = ("arm_out", "glass", "pour", "poured", "refill", "cup", "aborted", "arm_in", "end")
 SERVICE_STATES = ("open", "locked", "off")
 STATUSES = ("ok", "partial", "failed", "aborted")
 
@@ -76,6 +76,7 @@ def step_event(phase, drink_id, drink, steps, step=0, ing=None, dosed=None, stat
     arm_in, end. ing: entry of the plan (pour, poured), dosed: HectorAPI.dose_result (poured),
     status: how the drink ended (end). A bottle that runs empty: poured, refill (repeated while the
     machine waits), then pour and poured again for the rest; had: ml that were in the glass before.
+    The weight jumps: poured (result jump), cup (repeated while the machine waits; had as above), then as above.
     No empty glass: arm_out, glass (repeated while the machine waits; glass: "none" or "full", the last
     drink is still there), then arm_out again or aborted."""
     if phase not in PHASES:
@@ -125,8 +126,9 @@ def refilled_event(code, now=None):
     return json.dumps({"code": _text(code, 50), "ts": time.time() if now is None else now})
 
 
-def glass_event(on):
-    return json.dumps({"check": bool(on)}, separators=(",", ":"))
+def glass_event(on, jump):
+    """jump: grams, 0 = a jump of the weight stops nothing"""
+    return json.dumps({"check": bool(on), "jump": int(jump)}, separators=(",", ":"))
 
 
 def service_event(state):

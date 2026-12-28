@@ -139,7 +139,7 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
             return self._aborted
 
     def wait_refill(self, seconds, first=False):
-        """The answer of the people while the drink waits (bottle, glass): "go", "skip", "aborted", None = none yet.
+        """The answer of the people while the drink waits (bottle, glass, cup): "go", "skip", "aborted", None = none yet.
         first: forget what was pressed before (a second tap on the button of the last pause)."""
         with self._changed:
             if first:
@@ -189,7 +189,7 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
     def valve_close(self, index):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.valve_close)
 
-    def valve_dose(self, index, amount, timeout=30, cback=None):
+    def valve_dose(self, index, amount, timeout=30, cback=None, jump=0):
         """See HectorAPI. Never waits forever: "offline" when the server falls silent."""
         with self._changed:
             if self._aborted or self._offline:
@@ -197,7 +197,7 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
             self._seq += 1
             self._dose = self._progress = None
             self.pub_with_subtopic(mqttTopics.HardwareTopics.valve_dose,
-                                   "%d,%d,%d,%d" % (index, amount, timeout, self._seq))
+                                   "%d,%d,%d,%d,%d" % (index, amount, timeout, self._seq, jump))
         ml, seconds, aborting = None, 0.0, False
         give_up = time.monotonic() + self.SILENCE_S
         while True:

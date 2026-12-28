@@ -205,6 +205,19 @@ weggenommen wird. Dabei schreibt er **nichts** ins Log, denn `hector-update` hä
 * „Trotzdem mixen“ bei `none` heißt: Die leere Fläche war falsch gelernt. Sie wird vergessen und neu gelernt.
 * Nicht erkennbar: ob ein mitgebrachtes Glas schon etwas enthält. Schwelle und Rauschen sind an der echten Waage nicht geprüft.
 
+### Becher-Stopp beim Mixen (2026-12-28)
+
+`utils/CupWatch.py`, benutzt von `HectorHardware.valve_dose`. Das Gewicht wird ohne Tara verfolgt, deshalb fällt auch ein Becher auf, der zwischen zwei
+Zutaten verschwindet. Fällt es um mehr als 20 g oder steigt es schneller, als eine Pumpe liefern kann (40 g/s plus 20 g), gehen Pumpe und Ventil sofort zu,
+Ergebnis `jump`. Eine Messung dauert etwa 0,6 s, so lange kann es bis zum Stopp dauern.
+
+* Der Controller sendet dann die Phase `cup` (alle 10 s wiederholt). `dose_resume` mit `go` tariert neu und dosiert nur den Rest der Zutat. Ohne Antwort endet der
+  Drink nach 150 s als `aborted`, gepumpt wird bis dahin nichts.
+* Gezählt wird, was vor dem Sprung im Becher war. Was in der letzten halben Sekunde noch lief, kommt also obendrauf.
+* Schwelle: Einstellungen am Display („Becher-Stopp“) oder `Hector9000/set_cup_stop` mit `0` (aus), `10`, `20`, `40`.
+* Nicht erkennbar: ein Becher, der schon vor der ersten Zutat (während der Arm ausfährt) verschwindet, und einer, der verrutscht, ohne dass sich das Gewicht ändert.
+* Nur simuliert geprüft: ob die echte Plattform beim Pumpen ruhig genug für 20 g ist.
+
 ### Zutaten und Positionen (Stand 2026-12-26)
 
 Angeschlossen: 1 Grenadine, 2 Rum, 3 Wodka, 4 Gin, 5 Tequila, 7 Zitronensaft, 8 Tonic, 9 Mate, 10 Ginger Ale, 12 Orangensaft. **6 und 11 sind leer.**

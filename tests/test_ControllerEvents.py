@@ -49,7 +49,8 @@ class FakeHector:
     def is_aborted(self):
         return self.abort_after is not None and len(self.dosed) >= self.abort_after
 
-    def valve_dose(self, index, amount, cback):
+    def valve_dose(self, index, amount, cback, jump):
+        self.jump = jump
         if self.fail_on == "dose":
             raise RuntimeError("scale exploded")
         self.dosed.append(index)
@@ -415,6 +416,68 @@ def test_an_abort_while_the_bottle_is_changed(controller):
     assert ended(controller, "aborted")
 
 
+# ------------------------------------------------------------ the cup was moved --
+def test_a_moved_cup_stops_and_only_the_rest_comes_after_go(controller):
+    hector = FakeHector(results=["jump", "jump"], answers=[None, "skip", "go", "go"])
+    steps = order(controller, hector)
+    ml = DRINK_DEF["recipe"][0][2]
+    assert phases_of(steps)[:11] == ["arm_out", "pour", "poured"] + ["cup"] * 3 + ["pour", "poured", "cup", "pour", "poured"]
+    assert hector.amounts[:3] == [ml, ml - 7, ml - 14] and len(set(hector.dosed[:3])) == 1
+    assert (steps[3]["had"], steps[3]["ml"], steps[8]["had"]) == (7, ml, 14) and hector.jump == 20
+    assert ended(controller, "ok") and controller.empty == frozenset()
+    assert controller.client.events(Events.TOPIC_ERROR) == []
+    assert "arm_in" not in hector.calls[:hector.calls.index("arm_out")]
+
+
+@pytest.mark.parametrize("answers", [["aborted"], []])      # [] = nobody there
+def test_nothing_is_poured_without_go(controller, answers):
+    hector = FakeHector(results=["ok", "jump"], answers=answers)
+    steps = order(controller, hector)
+    assert len(hector.dosed) == 2 and len(hector.waits) == (1 if answers else 15)
+    assert phases_of(steps)[-4:] == ["cup", "aborted", "arm_in", "end"] and ended(controller, "aborted")
+
+
+def test_a_cup_moved_with_the_last_drops_needs_no_more_of_it(controller, monkeypatch):
+    hector = FakeHector(answers=["go"])
+    pour = hector.valve_dose
+
+    def valve_dose(index, amount, cback, jump):
+        res = pour(index, amount, cback, jump)
+        return dose_result("jump", amount - 2, 2.0, 0.8) if len(hector.dosed) == 1 else res
+
+    hector.valve_dose = valve_dose
+    order(controller, hector)
+    assert len(hector.dosed) == 3 == len(set(hector.dosed)) and ended(controller, "ok")
+
+
+def test_a_moved_cup_and_an_empty_bottle_in_one_ingredient(controller):
+    hector = FakeHector(results=["timeout", "jump"], answers=["go", "go"])
+    steps = order(controller, hector)
+    ml = DRINK_DEF["recipe"][0][2]
+    assert hector.amounts[:3] == [ml, ml - 7, ml - 14] and ended(controller, "ok")
+    assert [p for p in phases_of(steps) if p in ("refill", "cup")] == ["refill", "cup"]
+    assert controller.empty == frozenset()
+
+
+def test_the_jump_can_be_set_and_is_kept(controller):
+    saved = {}
+    controller.db.save_Setting = saved.__setitem__
+    controller.db.load_Setting = lambda name, default: saved.get(name, default)
+    assert controller._load_cup_stop() == 20
+    for grams in (40, 0):
+        controller.on_message(None, None, Msg("Hector9000/set_cup_stop", b"%d" % grams))
+        assert controller.client.sent[-1] == (Events.TOPIC_GLASS, '{"check":true,"jump":%d}' % grams, True)
+        assert controller._load_cup_stop() == grams
+    for nonsense in (b"7", b"", b"what", b"-20"):
+        controller.on_message(None, None, Msg("Hector9000/set_cup_stop", nonsense))
+        assert controller.cup_stop == 0
+    order(controller, FakeHector())
+    assert controller.hector.jump == 0
+    saved["cup_stop"] = "nonsense"
+    del controller.cup_stop
+    assert controller._load_cup_stop() == 20
+
+
 def alcohol(controller, payload, retain=False):
     msg = Msg("Hector9000/set_alcohol", payload if isinstance(payload, bytes) else json.dumps(payload).encode())
     msg.retain = retain
@@ -744,7 +807,7 @@ def test_the_check_can_be_switched_off(controller):
     controller.db.load_Setting = lambda name, default: saved.get(name, default)
     assert controller._load_glass() is True
     controller.on_message(None, None, Msg("Hector9000/set_glass_check", b"0"))
-    assert controller.client.sent[-1] == (Events.TOPIC_GLASS, '{"check":false}', True)
+    assert controller.client.sent[-1] == (Events.TOPIC_GLASS, '{"check":false,"jump":20}', True)
     assert controller._load_glass() is False
     steps = order(controller, GlassHector("none"))
     assert steps[-1]["status"] == "ok" and "glass_check" not in controller.hector.calls

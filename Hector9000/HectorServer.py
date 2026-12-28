@@ -40,7 +40,7 @@ MQTTIP = "localhost"
 MQTTPORT = 1883
 co = HC.config
 hector = Hector(co)
-valve_pattern = re.compile(r"[0-9]+,[0-9]+,[0-9]+(,[0-9]+)?")
+valve_pattern = re.compile(r"[0-9]+,[0-9]+,[0-9]+(,[0-9]+){0,2}")
 live = mqtt.Client(client_id="HectorServerLive")
 abortable = threading.Event()       # the live client is subscribed (paho's is_connected() lags behind)
 # "HectorServer" reads nothing while it works: 12 bottles take 15 minutes to clean. With paho's usual
@@ -215,7 +215,8 @@ def do_valve_dose(payload):
     if not valve_pattern.fullmatch(payload):
         error("Wrong payload in valve dose")
         return dict(dose_result("error", 0), seq=None, valve=None, target=None)
-    index, amount, timeout, seq = (list(map(int, payload.split(","))) + [None])[:4]
+    index, amount, timeout, *more = map(int, payload.split(","))
+    seq, jump = (more + [None, 0][len(more):])
     log("dose valve %d with amount %d" % (index, amount))
 
     def progress(ml, seconds):
@@ -223,7 +224,7 @@ def do_valve_dose(payload):
                                    "s": round(seconds, 1)}, qos=0)
 
     try:
-        res = hector.valve_dose(index=index, amount=amount, timeout=timeout, cback=progress)
+        res = hector.valve_dose(index=index, amount=amount, timeout=timeout, cback=progress, jump=jump)
     except Exception:
         error(traceback.format_exc())
         res = dose_result("error")
@@ -432,6 +433,7 @@ def handle_message(client, msg):
         # The controller sends the first valve_dose only after this answer. An abort that is older than
         # the clear has reached the controller by then (same broker), a newer one stays latched here.
         hector.close_valves()   # e.g. after "open all valves"
+        hector.new_cup()
         if abortable.is_set():
             hector.clear_abort()
         if not abortable.is_set():      # asked last: it may have been lost just before the clear

@@ -31,8 +31,8 @@ FLUSH_S = 15               # display events wait this long at most before they a
 MAX_ML = 2000
 
 STARTING_PHASES = ("arm_out", "pour", "poured")      # these mean that a drink is being made
-PHASES = STARTING_PHASES + ("glass", "refill", "aborted", "arm_in", "end")
-RESULTS = ("ok", "timeout", "aborted", "arm", "offline", "error")
+PHASES = STARTING_PHASES + ("glass", "refill", "cup", "aborted", "arm_in", "end")
+RESULTS = ("ok", "timeout", "aborted", "arm", "offline", "error", "jump")
 
 # action -> what its detail may look like (None: there is none worth keeping, "denied" must never have one)
 _DRINK, _ID = re.compile(r"[^\x00-\x1f]{1,100}"), re.compile(r"[A-Za-z0-9_-]{1,30}")
