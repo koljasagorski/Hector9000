@@ -30,6 +30,14 @@ drink_list = [
             ("ingr", "gga", 150)
         ]
     }, {
+        "name": "Kyjiw Mule",            # without anything sour: pineapple instead, more of it
+        "color": "#80FF20",
+        "recipe": [
+            ("ingr", "vodka", 60),
+            ("ingr", "pine", 40),
+            ("ingr", "gga", 120)
+        ]
+    }, {
         "name": "Gin & Tonic",
         "color": "#60A0FF",
         "recipe": [
@@ -96,6 +104,15 @@ drink_list = [
             ("ingr", "lemon", 45),
             ("ingr", "gren", 10),
             ("ingr", "oj", 130)
+        ]
+    }, {
+        "name": "Gin and Sin",          # without lime and lemon
+        "color": "#FF2050",
+        "recipe": [
+            ("ingr", "gin", 35),
+            ("ingr", "pine", 75),
+            ("ingr", "gren", 10),
+            ("ingr", "oj", 100)
         ]
     }, {
         "name": "Horny Bull",
@@ -213,6 +230,17 @@ def menu(available):
 _recipes = menu(available_ingredients)      # as written above
 available_drinks = list(_recipes)           # with the amounts set on the display
 
+# Every name keeps its number, also when others leave the menu with their bottle: a display with an
+# old list must not order another drink than the one it shows.
+_numbers = {name: i for i, name in enumerate(dict.fromkeys(d["name"] for d in drink_list), 1)}
+
+
+def set_positions(codes):
+    """Other bottles are connected (index = position - 1). Call set_alcohol() after this."""
+    available_ingredients[:] = codes
+    _recipes[:] = menu(available_ingredients)
+    available_drinks[:] = _recipes
+
 ALCOHOL_ML = (5, 100)       # least and most of one spirit that can be set (recipes are for 400 ml)
 
 
@@ -317,7 +345,7 @@ def name_taken(name, number=None):
 
 def on_menu():
     """(number, drink) of everything that can be ordered."""
-    return list(enumerate(available_drinks, 1)) + [
+    return [(_numbers.setdefault(drink["name"], len(_numbers) + 1), drink) for drink in available_drinks] + [
         (drink["id"], drink) for drink in own_drinks if doable(drink, available_ingredients)]
 
 

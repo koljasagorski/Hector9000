@@ -189,7 +189,7 @@ nur im Container (`debian:bookworm`, arm64), als System des Images im Container 
 * **Eine tote Waage** meldet sich nach 1 s (`hx711.ScaleError`). Der Dienst startet trotzdem, jede Dosierung endet dann mit `error`.
 * **Live-Status:** `event/step` (Phasen `arm_out`, `pour`, `poured`, `aborted`, `arm_in`, `end`; Format in `utils/Events.py`) und `Hardware/valve_dose/progress`, etwa
   zweimal pro Sekunde. `arm_in` und `end` kommen, wenn der Arm wirklich fährt bzw. drin ist. Fortschritt steht absichtlich nicht im Log (SD-Karte).
-* `get_positions` liefert die Belegung, mit der dosiert wird. Eine Änderung in der Datenbank gilt dort (wie beim Dosieren) erst nach einem Neustart des Controllers.
+* `get_positions` liefert die Belegung, mit der dosiert wird. `set_position` (Einstellungen → „Flaschen & Wartung" → Flasche antippen) ändert die Belegung sofort, ohne Neustart. Eine Änderung direkt in der Datenbank (auch `set_servo`) gilt erst nach einem Neustart des Controllers.
 * Server und Controller verbinden sich nach einem Neustart des Brokers jetzt selbst neu (`loop_forever`), vorher hingen sie bis zum nächsten Neustart.
 * **Auf dem Gerät noch nicht erprobt** (nur mit nachgebauter und simulierter Hardware): Nachlauf aus dem Schlauch nach dem Schließen, Verhalten der echten Waage mit zwei Threads.
 
@@ -210,7 +210,8 @@ weggenommen wird. Dabei schreibt er **nichts** ins Log, denn `hector-update` hä
 Angeschlossen: 1 Grenadine, 2 Rum, 3 Wodka, 4 Gin, 5 Tequila, 7 Zitronensaft, 8 Tonic, 9 Mate, 10 Ginger Ale, 12 Orangensaft. **6 und 11 sind leer.**
 Leer heißt `Code = ''` in `h9k.db`/`Servos`; die Zeile muss bleiben, denn der Listenplatz ist die Ventilnummer. In `conf/drinks.py` darf ein Name mehrfach
 stehen: Es gilt das erste Rezept, dessen Zutaten alle angeschlossen sind. So kommen die Originale (Ginger Beer, Limette, Ananas) von selbst zurück, sobald
-sie wieder in `Servos` stehen und `hector-controller` neu gestartet ist.
+sie wieder angeschlossen sind. Jeder Name behält seine Nummer, auch wenn andere Drinks mit ihrer Flasche von der Karte gehen.
+Ohne Zitronensaft und mit Ananassaft gibt es alle 14 Drinks weiter (`Kyjiw Mule` und `Gin and Sin` haben dafür ein eigenes Rezept).
 
 ### Wartung: ein Auslass von Hand (`pumpValve`)
 

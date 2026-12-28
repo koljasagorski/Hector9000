@@ -28,6 +28,12 @@ def test_the_real_recipes_come_back_with_their_bottles():
     assert not any("lemon" in codes(d) for d in menu)
 
 
+def test_pineapple_juice_instead_of_lemon_juice_keeps_every_drink():
+    now = drinks.menu(["pine" if code == "lemon" else code for code in HERE])
+    assert [d["name"] for d in now] == [d["name"] for d in drinks.menu(HERE)]
+    assert not any("lemon" in codes(d) for d in now)
+
+
 def test_a_substitute_changes_neither_alcohol_nor_size():
     for old, new in zip(drinks.menu(BEFORE), drinks.menu(HERE)):
         assert drinks.alcoholic(old) == drinks.alcoholic(new) and old["color"] == new["color"]

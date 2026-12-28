@@ -6,6 +6,7 @@ class APITopics:
     get_allservos = "get_allservos"
     set_servo = "set_servo"
     get_positions = "get_positions"     # which bottle is on which position (1..12)
+    set_position = "set_position"       # {"position": 1..12, "code"}: another bottle is there now, "" = none
     dose_resume = "dose_resume"         # answer to the phases "refill" ("go" or "skip") and "glass" ("go")
     set_glass_check = "set_glass_check"     # "1" or "0": look for an empty glass before every drink
     set_service = "set_service"     # "open", "locked" (no orders) or "off" (also dark and silent), see event/service

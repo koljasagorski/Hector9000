@@ -246,7 +246,7 @@ def test_positions_are_what_dosing_uses(controller, monkeypatch):
     assert json.loads(payload) == {"positions": [
         {"position": 1, "code": "gin", "name": "Gin", "alcohol": True},
         {"position": 2, "code": "new", "name": "new", "alcohol": False},
-        {"position": 4, "code": "oj", "name": "Süßer Saft", "alcohol": False}]}
+        {"position": 4, "code": "oj", "name": "Süßer Saft", "alcohol": False}], "choices": []}
 
 
 def test_step_event_checks_the_phase():
@@ -542,6 +542,63 @@ def test_an_own_drink_is_on_the_menu_and_can_be_ordered(own):
 
     assert send(own, "save_own_drink", {"name": "Safter", "ingredients": mix(oj=100, lemon=10)})["id"] == 1002
     assert listed(own)[1002]["alcohol"] is False
+
+
+@pytest.fixture
+def swap(own):
+    before = list(drinks.available_ingredients)
+    own.alcohol, own.empty = {"Kyjiw Mule": {"vodka": 50}}, frozenset(["lemon", "mate"])
+
+    def connect(position, code, retain=False):
+        msg = Msg("Hector9000/set_position", json.dumps({"position": position, "code": code}).encode())
+        msg.retain = retain
+        own.on_message(None, None, msg)
+        return own.client.events("Hector9000/set_position/return")[-1]["ok"]
+    yield connect
+    drinks.set_positions(before)
+    drinks.set_alcohol({})
+
+
+def test_another_bottle_changes_the_menu_at_once(own, swap):
+    before = listed(own)
+    lemon = drinks.available_ingredients.index("lemon") + 1
+    assert swap(lemon, "pine")
+    assert own.db.get_Servo(lemon) == "pine" == drinks.available_ingredients[lemon - 1]
+    menu = own.client.events("Hector9000/get_drinks/return")[-1]["drinks"]
+    assert {d["id"]: d["name"] for d in menu} == {i: d["name"] for i, d in before.items()}
+    assert not any(i["code"] == "lemon" for d in menu for i in d["ingredients"])
+    mule = next(d for d in menu if d["name"] == "Kyjiw Mule")
+    assert [i["code"] for i in mule["ingredients"]] == ["vodka", "pine", "gga"]
+    assert mule["ingredients"][0]["ml"] == 50 and sum(i["ml"] for i in mule["ingredients"]) == 220
+    assert own.empty == {"mate"} and bottles(own)[-1]["empty"] == ["mate"]
+    answer = own.client.events("Hector9000/get_positions/return")[-1]
+    assert {"position": lemon, "code": "pine", "name": "Pineapple Juice", "alcohol": False} in answer["positions"]
+    assert "lemon" in [c["code"] for c in answer["choices"]] and "pine" not in [c["code"] for c in answer["choices"]]
+    own.on_message(None, None, Msg("Hector9000/doseDrink", str(mule["id"]).encode()))
+    assert own.hector.dosed[1] == lemon - 1
+
+    assert swap(lemon, "lemon") and swap(lemon, "lemon")
+    after = listed(own)
+    assert {i: d["ingredients"] for i, d in after.items() if d["name"] != "Kyjiw Mule"} == \
+        {i: d["ingredients"] for i, d in before.items() if d["name"] != "Kyjiw Mule"}
+
+
+def test_drinks_keep_their_number_when_others_leave_the_menu(own, swap):
+    before = {i: d["name"] for i, d in listed(own).items()}
+    assert swap(drinks.available_ingredients.index("vodka") + 1, "")
+    after = {i: d["name"] for i, d in listed(own).items()}
+    assert len(after) < len(before) and after.items() <= before.items()
+    assert all(drinks.by_number(i)["name"] == name for i, name in after.items())
+
+
+def test_a_wrong_position_changes_nothing(own, swap):
+    before = list(drinks.available_ingredients)
+    for position, code in ((0, "pine"), (13, "pine"), (True, "pine"), ("7", "pine"), (7, "nope"), (7, None), (7, "oj")):
+        assert swap(position, code) is False
+    assert swap(7, "pine", retain=True) is False
+    own.on_message(None, None, Msg("Hector9000/set_position", b"pine"))
+    assert own.client.events("Hector9000/set_position/return")[-1] == {"position": None, "ok": False}
+    assert drinks.available_ingredients == before == own.db.get_Servos_asList()
 
 
 def test_an_empty_bottle_counts_for_own_drinks_too(own):
