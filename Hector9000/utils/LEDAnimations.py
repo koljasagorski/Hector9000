@@ -60,7 +60,7 @@ EVENT_SECONDS = {
 }
 
 FLASH_SECONDS = 0.8    # "LEDStrip/alarm" with "once": somebody taps on the locked display
-CUP_SECONDS = 25.0     # the controller repeats the phase "cup" every 10 s; red ends without it
+CUP_SECONDS = 25.0     # the controller repeats the phase "cup" every 4 s; red ends without it
 
 
 def hex_to_rgb(value):

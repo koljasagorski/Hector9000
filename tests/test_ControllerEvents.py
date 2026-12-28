@@ -444,8 +444,21 @@ def test_a_moved_cup_stops_and_only_the_rest_comes_after_go(controller):
 def test_nothing_is_poured_without_go(controller, answers):
     hector = FakeHector(results=["ok", "jump"], answers=answers)
     steps = order(controller, hector)
-    assert len(hector.dosed) == 2 and len(hector.waits) == (1 if answers else 15)
+    assert len(hector.dosed) == 2 and len(hector.waits) == (1 if answers else 37)      # 150 s, every 4 s
     assert phases_of(steps)[-4:] == ["cup", "aborted", "arm_in", "end"] and ended(controller, "aborted")
+
+
+def test_the_bell_rings_until_somebody_answers(controller):
+    hector = FakeHector(results=["jump"], answers=[None] * 6 + ["go"])
+    steps = order(controller, hector)
+    assert steps[-1]["status"] == "ok" and phases_of(steps).count("cup") == 7
+    assert hector.calls.count("ping") == 7 + 1              # and once for the finished drink
+    silent = FakeHector(results=["timeout"], answers=[None] * 6 + ["go"])
+    order(controller, silent)
+    assert silent.calls.count("ping") == 1                  # an empty bottle rings nobody
+    controller.REFILL_S = 8                                 # nobody comes: it ends, and so does the bell
+    gone = FakeHector(results=["jump"])
+    assert order(controller, gone)[-1]["status"] == "aborted" and gone.calls.count("ping") == 2
 
 
 def test_a_cup_moved_with_the_last_drops_needs_no_more_of_it(controller, monkeypatch):

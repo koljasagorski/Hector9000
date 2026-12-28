@@ -52,6 +52,7 @@ class HectorController:
     # the statistics know that it is alive), then it goes on without the rest of this ingredient.
     REFILL_S = 150
     REFILL_TELL_S = 10
+    CUP_RING_S = 4          # the cup was moved: the bell rings so often until somebody answers
     # No empty glass: so long the drink waits for one (or for "anyway"), then it is off.
     GLASS_S = 90
     GLASS_TELL_S = 5
@@ -684,7 +685,7 @@ class HectorController:
                     return "failed" if len(failed) == len(plan) else "partial" if failed else "ok"
                 if dosed["result"] == "jump":
                     had = min(ing["ml"], had + max(0, int(dosed["ml"] or 0)))
-                    if self._wait_people(lambda: step("cup", step=n, ing=ing, had=had), ("go",)) != "go":
+                    if self._wait_people(lambda: step("cup", step=n, ing=ing, had=had), ("go",), ring=True) != "go":
                         return "aborted"        # the red button, or nobody there
                     if ing["ml"] - had < self.CUP_REST_ML:
                         dosed = dict(dosed, ok=True)
@@ -751,11 +752,15 @@ class HectorController:
         step("arm_out")
         return None
 
-    def _wait_people(self, tell, answers):
-        """In the middle of a drink: pump and valve are off, the arm stays. One of the answers, "aborted" or None."""
-        for turn in range(self.REFILL_S // self.REFILL_TELL_S):
+    def _wait_people(self, tell, answers, ring=False):
+        """In the middle of a drink: pump and valve are off, the arm stays. One of the answers, "aborted" or None.
+        ring: the bell rings all the time (the server rings one after the other, nothing is pumped meanwhile)."""
+        every = self.CUP_RING_S if ring else self.REFILL_TELL_S
+        for turn in range(self.REFILL_S // every):
             tell()
-            answer = self.hector.wait_refill(self.REFILL_TELL_S, first=turn == 0)
+            if ring:
+                self.hector.ping(3, 0)
+            answer = self.hector.wait_refill(every, first=turn == 0)
             if answer == "aborted" or answer in answers:
                 return answer
         return None

@@ -214,7 +214,7 @@ Dabei schreibt er **nichts** ins Log, denn `hector-update` hält jede Zeile dies
 Zutaten verschwindet. Fällt es um mehr als 20 g oder steigt es schneller, als eine Pumpe liefern kann (40 g/s plus 20 g), gehen Pumpe und Ventil sofort zu,
 Ergebnis `jump`. Eine Messung dauert etwa 0,6 s, so lange kann es bis zum Stopp dauern.
 
-* Der Controller sendet dann die Phase `cup` (alle 10 s wiederholt). `dose_resume` mit `go` tariert neu und dosiert nur den Rest der Zutat. Ohne Antwort endet der
+* Der Controller sendet dann die Phase `cup` (alle 4 s wiederholt) und läutet jedes Mal die Glocke, bis jemand antwortet. `dose_resume` mit `go` tariert neu und dosiert nur den Rest der Zutat. Ohne Antwort endet der
   Drink nach 150 s als `aborted`, gepumpt wird bis dahin nichts.
 * Gezählt wird, was vor dem Sprung im Becher war. Was in der letzten halben Sekunde noch lief, kommt also obendrauf.
 * Schwelle: Einstellungen am Display („Becher-Stopp“) oder `Hector9000/set_cup_stop` mit `0` (aus), `10`, `20`, `40`.
