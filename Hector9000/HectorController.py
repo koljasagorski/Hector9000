@@ -512,6 +512,14 @@ class HectorController:
         self._set_empty(code, False)
         self._publish_event(Events.TOPIC_REFILLED, Events.refilled_event(code))
 
+    def _do_bottle_empty(self, msg):
+        """The team sees it before a guest has to wait for a drink that cannot come."""
+        code = msg.payload.decode("utf-8", "replace").strip()
+        if getattr(msg, "retain", False) or code not in drinks.available_ingredients or not code:
+            warning("ignored bottle_empty: " + code[:50])
+            return
+        self._set_empty(code, True)
+
     def _do_get_servo(self, msg):
         self.client.publish(
             self.get_returnTopic(
@@ -790,6 +798,8 @@ class HectorController:
                 self._do_set_position(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.bottle_refilled:
                 self._do_bottle_refilled(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.bottle_empty:
+                self._do_bottle_empty(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_glass_check:
                 self._do_set_glass_check(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_cup_stop:
