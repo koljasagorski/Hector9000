@@ -106,6 +106,7 @@ def do_scale_readout():
         return "nan"
 
 
+REF_MIN, REF_MAX = 200, 20000       # counts per gram, everything else is no load cell
 glass = GlassWatch()
 GLASS_IDLE_S = 5        # look at the scale only when nothing has happened for so long ...
 GLASS_EVERY_S = 2       # ... and then so often (0.6 s each)
@@ -135,6 +136,29 @@ def do_glass_check():
     except Exception as e:
         error("glass check: %s" % e)
         return "unknown"
+
+
+def do_scale_raw():
+    try:
+        raw = hector.scale_raw()
+        return "nan" if raw is None else raw
+    except Exception as e:
+        error("scale raw: %s" % e)
+        return "nan"
+
+
+def do_scale_ref(payload):
+    global glass
+    try:
+        ref = float(payload)
+        if not REF_MIN <= ref <= REF_MAX:
+            raise ValueError("out of range")
+    except ValueError as e:
+        error("scale ref ignored: %s" % e)
+        return
+    log("scale: %.1f counts per gram" % ref)
+    hector.set_scale_ref(ref)
+    glass = GlassWatch()        # its weights were in other grams
 
 
 class IdleClient(mqtt.Client):
@@ -403,6 +427,10 @@ def handle_message(client, msg):
         client.publish(MainTopic + topic + "/return", do_glass_check())
     elif topic == mqttTopics.HardwareTopics.glass_anyway:
         glass.anyway()
+    elif topic == mqttTopics.HardwareTopics.scale_raw:
+        client.publish(MainTopic + topic + "/return", do_scale_raw())
+    elif topic == mqttTopics.HardwareTopics.scale_ref:
+        do_scale_ref(msg.payload)
     elif topic == mqttTopics.HardwareTopics.scale_tare:
         do_scale_tare()
     elif topic == mqttTopics.HardwareTopics.pump_stop:

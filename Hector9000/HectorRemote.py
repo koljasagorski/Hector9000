@@ -65,7 +65,7 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
                 self._dose = api.dose_result("ok" if data == 1 else "timeout")
             elif data.get("seq") == self._seq:
                 self._dose = data
-        elif topic in ("scale_readout/return", "arm_position/return"):
+        elif topic in ("scale_readout/return", "scale_raw/return", "arm_position/return"):
             self._answers[topic] = float(payload)
         elif topic == "glass_check/return":
             self._answers[topic] = payload
@@ -78,7 +78,7 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
             *self.OrderTopics, self.AbortTopic, self.ResumeTopic,
             self.MainTopic + "drink_start/return",
             self.MainTopic + "valve_dose/progress", self.MainTopic + "valve_dose/return",
-            self.MainTopic + "scale_readout/return", self.MainTopic + "glass_check/return",
+            self.MainTopic + "scale_readout/return", self.MainTopic + "scale_raw/return", self.MainTopic + "glass_check/return",
             self.MainTopic + "arm_position/return")])
 
     def __init__(self):
@@ -173,6 +173,14 @@ class HectorRemote(api.HectorAPI, LEDStripAPI):
 
     def scale_readout(self):
         return self._ask(mqttTopics.HardwareTopics.scale_readout)
+
+    def scale_raw(self):
+        """nan: moving or dead, None: the server does not answer."""
+        return self._ask(mqttTopics.HardwareTopics.scale_raw)
+
+    def set_scale_ref(self, ref):
+        # retained: a server that starts later gets it as well
+        self.client.publish(self.MainTopic + mqttTopics.HardwareTopics.scale_ref, "%.2f" % ref, qos=1, retain=True)
 
     def scale_tare(self):
         self.pub_with_subtopic(mqttTopics.HardwareTopics.scale_tare)

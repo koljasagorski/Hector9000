@@ -10,6 +10,7 @@ class APITopics:
     dose_resume = "dose_resume"         # answer to the phases "refill" ("go" or "skip"), "glass" and "cup" ("go")
     set_glass_check = "set_glass_check"     # "1" or "0": look for an empty glass before every drink
     set_cup_stop = "set_cup_stop"       # grams, one of HectorController.CUP_STOPS: a jump of the weight stops the pump, 0 = off
+    scale_calibrate = "scale_calibrate"     # "empty": nothing stands on the scale; then the grams that stand there now
     set_service = "set_service"     # "open", "locked" (no orders) or "off" (also dark and silent), see event/service
     set_alcohol = "set_alcohol"     # {"name": drink, "ml": {code: ml}}: how much of its spirits a drink gets
     get_own_drinks = "get_own_drinks"       # drinks made on the display, the bottles and limits for the editor
@@ -44,6 +45,8 @@ class HardwareTopics:
     glass_check = "glass_check"         # answer: see GlassWatch.check()
     glass_anyway = "glass_anyway"       # start although the check found no empty glass
     scale_tare = "scale_tare"
+    scale_raw = "scale_raw"             # answer: what the chip counts, "nan" = moving or dead
+    scale_ref = "scale_ref"             # counts per gram from the calibration, retained, instead of hx711.ref
     pump_start = "pump_start"
     pump_stop = "pump_stop"
     valve_open = "valve_open"

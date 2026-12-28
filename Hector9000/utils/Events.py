@@ -126,9 +126,9 @@ def refilled_event(code, now=None):
     return json.dumps({"code": _text(code, 50), "ts": time.time() if now is None else now})
 
 
-def glass_event(on, jump):
-    """jump: grams, 0 = a jump of the weight stops nothing"""
-    return json.dumps({"check": bool(on), "jump": int(jump)}, separators=(",", ":"))
+def glass_event(on, jump, ref=None):
+    """jump: grams, 0 = a jump of the weight stops nothing. calibrated: the scale, on this machine"""
+    return json.dumps({"check": bool(on), "jump": int(jump), "calibrated": bool(ref)}, separators=(",", ":"))
 
 
 def service_event(state):
