@@ -354,6 +354,17 @@ def test_a_bottle_that_gives_nothing_is_empty_until_it_is_changed(controller):
     assert controller.client.events(Events.TOPIC_REFILLED)[0]["code"] == code
 
 
+def test_the_team_can_say_that_a_bottle_is_empty(controller):
+    code = CODES[0]
+    controller.on_message(None, None, Msg("Hector9000/bottle_empty", b"nonsense"))
+    assert controller.empty == frozenset() and not bottles(controller)
+    controller.on_message(None, None, Msg("Hector9000/bottle_empty", code.encode()))
+    assert controller.empty == {code}
+    assert bottles(controller)[-1]["drinks"][str(NUMBER)] == [drinks.ingredients[code][0]]
+    controller.on_message(None, None, Msg("Hector9000/bottle_refilled", code.encode()))
+    assert bottles(controller)[-1] == {"empty": [], "drinks": {}}
+
+
 def test_an_ingredient_that_comes_again_is_not_empty(controller):
     controller.empty = frozenset(CODES[:1])
     order(controller, FakeHector())
