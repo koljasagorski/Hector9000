@@ -1,6 +1,7 @@
 from Hector9000 import HectorRemote as remote
 from Hector9000.conf import mqttTopics
 import json
+import math
 from Hector9000.conf import drinks as drinks
 from Hector9000.conf import database as db
 from Hector9000.conf import HectorConfig
@@ -59,6 +60,13 @@ class HectorController:
     CUP_STOPS = (0, 10, 20, 40)
     CUP_REST_ML = 5         # less is not worth another start of the pump
     cup_stop = 20
+    # Calibration of the scale: first empty, then with a known weight. The counts per gram may be so many times
+    # more or less than in HectorConfig, everything else was a hand on the scale.
+    SCALE_FACTOR = 4
+    SCALE_TRIES = 4
+    SCALE_G = (100, 2000)
+    scale_ref = None        # None: never calibrated here, HectorConfig counts
+    scale_empty = None
     service = None          # Events.SERVICE_STATES, None: never decided
     empty = frozenset()     # codes of the bottles from which nothing came, until they are changed
 
@@ -81,6 +89,7 @@ class HectorController:
         self.empty = self._load_empty()
         self.glass_on = self._load_glass()
         self.cup_stop = self._load_cup_stop()
+        self.scale_ref = self._load_scale_ref()
         self.service = self._load_service()
         self.alcohol = self._load_alcohol()
         drinks.set_alcohol(self.alcohol)
@@ -145,6 +154,8 @@ class HectorController:
         self._publish_bottles()
         self._publish_glass()
         self._publish_service()
+        if self.scale_ref:
+            self.hector.set_scale_ref(self.scale_ref)
         if self.LED:
             self.hector.standart(type=3)
 
@@ -237,7 +248,57 @@ class HectorController:
             return True
 
     def _publish_glass(self):
-        self._publish_event(Events.TOPIC_GLASS, Events.glass_event(self.glass_on, self.cup_stop), retain=True)
+        self._publish_event(Events.TOPIC_GLASS, Events.glass_event(self.glass_on, self.cup_stop, self.scale_ref), retain=True)
+
+    def _load_scale_ref(self):
+        try:
+            ref = float(self.db.load_Setting("scale_ref", "0"))
+            return ref if self._ref_ok(ref) else None
+        except Exception as e:
+            warning("calibration not loaded: %s" % e)
+            return None
+
+    def _ref_ok(self, ref):
+        usual = HectorConfig.config["hx711"]["ref"]
+        return usual / self.SCALE_FACTOR <= ref <= usual * self.SCALE_FACTOR
+
+    def _do_scale_calibrate(self, msg):
+        if getattr(msg, "retain", False):
+            warning("ignored a retained scale_calibrate")
+            return
+        self.client.publish(self.get_returnTopic(msg.topic), json.dumps(self._calibrate(msg.payload)), qos=1)
+
+    def _calibrate(self, payload):
+        """step: "empty" (now put the weight there), "done" (shown: grams before the calibration) or "failed" (reason)."""
+        grams = 0
+        if payload != b"empty":
+            grams = int(payload) if payload.isdigit() else -1
+            if not self.SCALE_G[0] <= grams <= self.SCALE_G[1]:
+                return {"step": "failed", "reason": "weight"}
+            if self.scale_empty is None:
+                return {"step": "failed", "reason": "order"}
+        for _ in range(self.SCALE_TRIES):
+            raw = self.hector.scale_raw()
+            if raw is None:
+                return {"step": "failed", "reason": "offline"}
+            if math.isfinite(raw):
+                break
+        else:
+            return {"step": "failed", "reason": "moving"}
+        if not grams:
+            self.scale_empty = raw
+            return {"step": "empty"}
+        ref = (raw - self.scale_empty) / grams
+        shown = round((raw - self.scale_empty) / (self.scale_ref or HectorConfig.config["hx711"]["ref"]))
+        if not self._ref_ok(ref):
+            return {"step": "failed", "reason": "weight", "shown": shown}
+        self.scale_ref, self.scale_empty = ref, None
+        self.hector.set_scale_ref(ref)
+        try:
+            self.db.save_Setting("scale_ref", "%.2f" % ref)
+        except Exception as e:      # it counts until the next start
+            self.report_error("controller", "Eichung nicht gespeichert: %s" % e)
+        return {"step": "done", "grams": grams, "shown": shown, "ref": round(ref)}
 
     def _load_cup_stop(self):
         try:
@@ -733,6 +794,8 @@ class HectorController:
                 self._do_set_glass_check(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_cup_stop:
                 self._do_set_cup_stop(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.scale_calibrate:
+                self._do_scale_calibrate(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_service:
                 self._do_set_service(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_alcohol:

@@ -141,6 +141,10 @@ class HectorSimulator(api.HectorAPI):
             return None
         return None if text == "moving" else float(text or 0)
 
+    def scale_raw(self):
+        g = self.scale_steady()
+        return None if g is None else 100000 + g * 1200     # as if hx711.ref were wrong
+
     def scale_tare(self):
         self.weight = 0
         print("scale tare")

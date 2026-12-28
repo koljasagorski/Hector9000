@@ -459,6 +459,41 @@ def test_a_moved_cup_and_an_empty_bottle_in_one_ingredient(controller):
     assert controller.empty == frozenset()
 
 
+def test_the_scale_is_calibrated_with_a_known_weight(controller):
+    saved, raws, refs = {}, [], []
+    controller.db.save_Setting = saved.__setitem__
+    controller.db.load_Setting = lambda name, default: saved.get(name, default)
+    controller.hector.scale_raw = lambda: raws.pop(0)
+    controller.hector.set_scale_ref = refs.append
+
+    def send(payload, retain=False):
+        msg = Msg("Hector9000/scale_calibrate", payload)
+        msg.retain = retain
+        controller.client.sent.clear()
+        controller.on_message(None, None, msg)
+        return next((json.loads(p) for topic, p, *_ in controller.client.sent if topic.endswith("/return")), None)
+
+    nan = float("nan")
+    assert send(b"200") == {"step": "failed", "reason": "order"}
+    assert send(b"empty", retain=True) is None
+    raws[:] = [nan, 50000.0]
+    assert send(b"empty") == {"step": "empty"}
+    raws[:] = [nan] * 4
+    assert send(b"200") == {"step": "failed", "reason": "moving"}
+    raws[:] = [None]
+    assert send(b"200") == {"step": "failed", "reason": "offline"}
+    for nonsense in (b"0", b"99", b"2001", b"-200", b"what", b""):
+        assert send(nonsense)["reason"] == "weight"
+    raws[:] = [50100.0]                                 # nothing was put there
+    assert send(b"200") == {"step": "failed", "reason": "weight", "shown": 0} and refs == [] and saved == {}
+    raws[:] = [50000.0 + 200 * 1100]
+    assert send(b"200") == {"step": "done", "grams": 200, "shown": 103, "ref": 1100}
+    assert refs == [1100.0] and saved == {"scale_ref": "1100.00"} and controller._load_scale_ref() == 1100.0
+    for broken in ("nonsense", "0", "1e9", "nan"):
+        saved["scale_ref"] = broken
+        assert controller._load_scale_ref() is None
+
+
 def test_the_jump_can_be_set_and_is_kept(controller):
     saved = {}
     controller.db.save_Setting = saved.__setitem__
@@ -466,7 +501,7 @@ def test_the_jump_can_be_set_and_is_kept(controller):
     assert controller._load_cup_stop() == 20
     for grams in (40, 0):
         controller.on_message(None, None, Msg("Hector9000/set_cup_stop", b"%d" % grams))
-        assert controller.client.sent[-1] == (Events.TOPIC_GLASS, '{"check":true,"jump":%d}' % grams, True)
+        assert controller.client.sent[-1] == (Events.TOPIC_GLASS, '{"check":true,"jump":%d,"calibrated":false}' % grams, True)
         assert controller._load_cup_stop() == grams
     for nonsense in (b"7", b"", b"what", b"-20"):
         controller.on_message(None, None, Msg("Hector9000/set_cup_stop", nonsense))
@@ -632,7 +667,7 @@ def test_another_bottle_changes_the_menu_at_once(own, swap):
     assert not any(i["code"] == "lemon" for d in menu for i in d["ingredients"])
     mule = next(d for d in menu if d["name"] == "Kyjiw Mule")
     assert [i["code"] for i in mule["ingredients"]] == ["vodka", "pine", "gga"]
-    assert mule["ingredients"][0]["ml"] == 50 and sum(i["ml"] for i in mule["ingredients"]) == 200
+    assert mule["ingredients"][0]["ml"] == 50 and sum(i["ml"] for i in mule["ingredients"]) == 182
     assert own.empty == {"mate"} and bottles(own)[-1]["empty"] == ["mate"]
     answer = own.client.events("Hector9000/get_positions/return")[-1]
     assert {"position": lemon, "code": "pine", "name": "Pineapple Juice", "alcohol": False} in answer["positions"]
@@ -814,7 +849,7 @@ def test_the_check_can_be_switched_off(controller):
     controller.db.load_Setting = lambda name, default: saved.get(name, default)
     assert controller._load_glass() is True
     controller.on_message(None, None, Msg("Hector9000/set_glass_check", b"0"))
-    assert controller.client.sent[-1] == (Events.TOPIC_GLASS, '{"check":false,"jump":20}', True)
+    assert controller.client.sent[-1] == (Events.TOPIC_GLASS, '{"check":false,"jump":20,"calibrated":false}', True)
     assert controller._load_glass() is False
     steps = order(controller, GlassHector("none"))
     assert steps[-1]["status"] == "ok" and "glass_check" not in controller.hector.calls

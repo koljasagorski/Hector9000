@@ -59,6 +59,12 @@ class HectorAPI(object, metaclass=abc.ABCMeta):
     def scale_readout(self):
         return 0
 
+    def scale_raw(self):
+        return None
+
+    def set_scale_ref(self, ref):
+        pass
+
     @abc.abstractmethod
     def scale_tare(self):
         pass
