@@ -5,10 +5,12 @@
 #
 #   Every dose tares the scale with the glass on it, so a readout says nothing about the glass. This
 #   class gets the weight without any tare. Nobody has to calibrate it: it looks at the scale while the
-#   machine is idle, and when something is taken away, what is left is the empty platform.
+#   machine is idle. The lowest weight it has seen is the empty platform.
 #
-#   A false alarm keeps people from their drink, a missed glass is what happened before. So it says
-#   "none" or "full" only when it has seen the proof, and "unknown" (the drink starts) in every other case.
+#   A drink that is poured without a cup on the scale never ends: somebody held the cup under the outlet,
+#   nothing was weighed, and after "go on" it was all poured again. So in doubt there is no cup. That is
+#   wrong only when a cup stood there since the start (or for half an hour): lift it, and it is seen.
+#   The same class stops an ingredient when the cup is gone (gone(), called by HectorHardware).
 #
 #   What it cannot see: whether a glass brought by somebody has something in it already. It only
 #   recognizes the last drink when that was not taken away.
@@ -18,13 +20,15 @@
 class GlassWatch:
 
     THIN_G = 4          # the lightest cup; less than that above the empty platform is no glass
+    GONE_G = 3          # the same while a drink is poured. Both low: the scale may show too few grams
     STILL_G = 1.5       # two looks in a row differ by less: nobody is touching it
     DRINK_G = 50        # less in the glass is no "last drink"
     SAME_G = 15         # the last drink is still the same (a straw, a sip)
     FORGET_S = 1800     # the empty platform was not seen for so long: temperature and drops have changed it
 
     def __init__(self):
-        self.zero = None        # weight of the empty platform, None = not known (any more)
+        self.zero = None        # weight of the empty platform, None = not looked yet
+        self.now = 0.0
         self.zero_at = 0.0      # when it was seen last
         self.level = None       # what was on the scale last while nobody touched it
         self._last = None       # the look before
@@ -40,6 +44,7 @@ class GlassWatch:
         if w is None:
             self._last = None
             return
+        self.now = now
         self._see_drink(w)
         still = self._last is not None and abs(w - self._last) < self.STILL_G
         self._last = w
@@ -47,13 +52,9 @@ class GlassWatch:
             return
         taken = self.level is not None and w <= self.level - self.THIN_G
         self.level = w
-        if self.zero is not None and now - self.zero_at > self.FORGET_S:
-            self.zero = None
-        if self.zero is not None:
-            empty = w < self.zero + self.THIN_G
-        else:       # below the glass of the last drink: another empty glass is no empty platform
-            empty = taken and (self.glass is None or w <= self.glass - self.THIN_G)
-        if empty:
+        # below the glass of the last drink, after something was taken away: also with a puddle on the platform
+        if (self.zero is None or now - self.zero_at > self.FORGET_S or w < self.zero + self.THIN_G
+                or (taken and self.glass is not None and w <= self.glass - self.THIN_G)):
             self.zero, self.zero_at = w, now        # follows the slow drift
 
     def _see_drink(self, w):
@@ -72,28 +73,36 @@ class GlassWatch:
         self.drink, self._new = None, True
 
     def check(self, w):
-        """none, full (the last drink), ok, unsteady (ask again) or unknown."""
+        """none, full (the last drink), ok or unsteady (ask again)."""
         if w is None:
             self._last = None
             self.answer = "unsteady"
             return self.answer
         self._see_drink(w)
-        if self.zero is not None and w < self.zero + self.THIN_G:
+        lifted = self.zero is not None and w <= self.zero - self.THIN_G and (
+            self._last is not None and abs(w - self._last) < self.STILL_G)
+        if self.zero is None or lifted:         # that was no empty platform, but a cup
+            self.zero, self.zero_at = w, self.now
+        if w < self.zero + self.THIN_G:
             self.answer = "none"
         elif self.drink is not None:
             self.answer = "full"
         else:
-            self.answer = "ok" if self.zero is not None else "unknown"
+            self.answer = "ok"
             self._start(w)
         self._last = w
         return self.answer
 
     def anyway(self):
-        """People say that it is fine. If we saw no glass we were wrong: learn the empty platform again."""
-        if self.answer == "none":
-            self.zero = None
-        if self._last is not None:
+        """People say that the last drink is none. Without a glass nobody can say that it is fine."""
+        if self.answer != "none" and self._last is not None:
             self._start(self._last)
+
+    def gone(self, w, start=False):
+        """While a drink is poured: is there no cup? start: the valve is still closed, w is well averaged."""
+        if start and (self.zero is None or w <= self.zero - self.THIN_G):
+            self.zero, self.zero_at = w, self.now
+        return self.zero is not None and w < self.zero + self.GONE_G
 
     def _start(self, w):
         self.level = self.glass = w

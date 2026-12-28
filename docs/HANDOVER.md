@@ -196,19 +196,22 @@ nur im Container (`debian:bookworm`, arm64), als System des Images im Container 
 ### Leeres Glas vor dem Mixen (2026-12-27)
 
 `utils/GlassWatch.py`, im `HectorServer`. Jede Dosierung tariert mit Glas, deshalb wird hier das Gewicht **ohne** Tara benutzt (`scale_steady`).
-Im Leerlauf (5 s nach dem letzten Auftrag) schaut der Server alle 2 s auf die Waage und lernt die leere Fläche: Sie ist, was übrig bleibt, wenn etwas
-weggenommen wird. Dabei schreibt er **nichts** ins Log, denn `hector-update` hält jede Zeile dieses Dienstes für Arbeit.
+Im Leerlauf (5 s nach dem letzten Auftrag) schaut der Server alle 2 s auf die Waage und lernt die leere Fläche: das niedrigste ruhige Gewicht.
+Dabei schreibt er **nichts** ins Log, denn `hector-update` hält jede Zeile dieses Dienstes für Arbeit.
 
-* Vor dem Mixen fragt der Controller `Hardware/glass_check`. Nur `none` (weniger als 4 g über der leeren Fläche) und `full` (der letzte Drink steht unberührt da)
-  halten an: Phase `glass`, höchstens 90 s, dann endet der Drink als `aborted`. Zwei gute Messungen starten ihn von selbst, `dose_resume` mit `go` sofort.
+* **Ohne Becher fließt nichts.** Ein Gast hielt den Becher hoch, die Waage sah nichts, nach „Ja, weiter“ kam die ganze Zutat noch einmal. Deshalb gilt im Zweifel
+  „kein Becher“. `valve_dose` prüft vor jeder Zutat und bei jeder Messung (`GlassWatch.gone`, weniger als 3 g über der leeren Fläche), auch wenn „Glas prüfen“
+  oder „Becher-Stopp“ aus ist: Ergebnis `jump`, Phase `cup`. `go` am leeren Platz führt sofort wieder dorthin, ohne zu pumpen.
+* Vor dem Mixen fragt der Controller `Hardware/glass_check`. `none` (weniger als 4 g über der leeren Fläche) und `full` (der letzte Drink steht unberührt da)
+  halten an: Phase `glass`, höchstens 90 s, dann endet der Drink als `aborted`. Zwei gute Messungen starten ihn von selbst, `dose_resume` mit `go` nur bei `full` und `heavy`.
 * `heavy`: Ein Becher steht da, aber mit Eis oder einem Rest darin, sodass der Drink nicht mehr hineinpasst. Der Controller fragt dazu
   `Hardware/glass_over` (Gramm auf der leeren Fläche bei der letzten Prüfung) und hält an, wenn es mehr sind als
   `CUP_ML − CUP_SPARE_ML − Drinkmenge + CUP_G` (400 − 30 − 200 + 60 = 230 g bei einem 200-ml-Drink; 1 g Eis zählt wie 1 ml). Nur mit geeichter
   Waage (`scale_ref`), sonst wird nicht geschätzt. Das Leergewicht des Bechers ist geraten, deshalb gilt `go` („Trotzdem mixen“) auch hier.
   Die Oberfläche fragt vor der Auswahl nach dem Eis (`js/guest.js`), weil es vor dem Drink in den Becher muss.
-* Alles Unklare (tote Waage, Wackeln, leere Fläche unbekannt) lässt den Drink laufen. Nach einem Neustart ist sie unbekannt, bis einmal ein Glas weggenommen wurde.
-* „Trotzdem mixen“ bei `none` heißt: Die leere Fläche war falsch gelernt. Sie wird vergessen und neu gelernt.
-* Nicht erkennbar: ob ein mitgebrachtes Glas schon etwas enthält. Schwelle und Rauschen sind an der echten Waage nicht geprüft.
+* Steht schon beim Start des Dienstes (oder eine halbe Stunde lang) ein Becher da, gilt er als leere Fläche: `none`. Kurz hochheben genügt, dann stimmt sie.
+* Kommt ein Becher, nachdem die Pumpe 1,5 s lief und nichts gewogen wurde, gilt die Zutat als eingegossen: lieber zu wenig als doppelt.
+* Nur geschätzt (`heavy`): ob ein mitgebrachtes Glas schon etwas enthält. Schwelle und Rauschen sind an der echten Waage nicht geprüft.
 
 ### Becher-Stopp beim Mixen (2026-12-28)
 

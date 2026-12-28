@@ -732,8 +732,9 @@ class HectorController:
         return state
 
     def _wait_glass(self, step, room=None):
-        """Before anything moves: is there an empty glass? Only a clear "no" stops the drink. "aborted"
-        or None. The people can always say "go": the scale may be wrong."""
+        """Before anything moves: is there an empty glass, with room for the drink? "aborted" or None. The
+        people can say "go" when it is taken for the last drink or for too full, but not without a glass:
+        HectorHardware would pour nothing then."""
         if not self.glass_on:
             return None
         for _ in range(3):
@@ -752,7 +753,7 @@ class HectorController:
             first = False
             if answer == "aborted":
                 return answer
-            if answer:
+            if answer and told in ("full", "heavy"):
                 self.hector.glass_anyway()
                 break
             state = self._glass_state(room)

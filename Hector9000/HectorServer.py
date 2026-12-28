@@ -130,7 +130,7 @@ def watch_glass():
 
 
 def do_glass_check():
-    """A scale that does not work must not keep anybody from the drink: "unknown"."""
+    """"unknown": the scale does not work. The first dose will report it."""
     try:
         return glass.check(hector.scale_steady())
     except Exception as e:
@@ -257,6 +257,7 @@ def do_valve_dose(payload):
                                    "s": round(seconds, 1)}, qos=0)
 
     try:
+        hector.glass = glass
         res = hector.valve_dose(index=index, amount=amount, timeout=timeout, cback=progress, jump=jump)
     except Exception:
         error(traceback.format_exc())
