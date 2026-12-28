@@ -72,9 +72,9 @@ class Server:
         return {"room_id": ROOM}
 
 
-def message(body, sender=GUEST, age=100, **content):
-    return {"type": "m.room.message", "sender": sender, "unsigned": {"age": age},
-            "content": dict({"msgtype": "m.text", "body": body}, **content)}
+def message(body, sender=GUEST, age=100, unsigned=None, origin_server_ts=None, **content):
+    return {"type": "m.room.message", "sender": sender, "unsigned": unsigned or {"age": age},
+            "origin_server_ts": origin_server_ts, "content": dict({"msgtype": "m.text", "body": body}, **content)}
 
 
 def batch(token, events):
@@ -173,6 +173,8 @@ def test_everybody_may_ask(ask, app, server):
     assert "geöffnet" in status and "2 h 1 min" in status and "led" in status and "server" not in status
     assert "Heute: 0 Drinks" in ask("!statistik")[0]
     assert ask("!flaschen")[0].splitlines() == ["Gin: unbekannt", "Rum: ca. 700 ml von 700 ml"]
+    app.empty = frozenset(["rum"])              # the scale knows better than the estimate
+    assert ask("!flaschen")[0].splitlines() == ["Gin: unbekannt", "Rum: leer, bitte wechseln"]
     assert "!sperren" in ask("!hilfe")[0] and "!hilfe" in ask("!quatsch")[0]
     assert app.published == []
     assert {s["msgtype"] for s in server.said} == {"m.notice"} and all(s["m.mentions"] == {} for s in server.said)
@@ -246,6 +248,14 @@ def test_a_flood_is_not_answered(ask, app):
     assert len(ask("!hilfe", BOSS)) == 1
     app.clock.t += M.WINDOW_S + 1
     assert len(ask("!hilfe")) == 1
+
+
+def test_people_of_other_servers_are_heard(ask, app):
+    """Synapse sends their messages without an age."""
+    def say(seconds_ago):
+        return ask("!status", unsigned={"membership": "join"}, origin_server_ts=int((app.clock() - seconds_ago) * 1000))
+    assert len(say(1)) == 1 and len(say(-5)) == 1           # their clock may be a bit ahead
+    assert say(600) == []
 
 
 def test_a_message_is_never_carried_out_twice(bot, server, app):

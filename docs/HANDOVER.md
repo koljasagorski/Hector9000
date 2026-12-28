@@ -228,8 +228,9 @@ nichts in der Datenbank (`null`), meldet das Display einmal, was es selbst gespe
 Der Bot (`utils/MatrixBot.py`, Thread in `StatsServer.py`) ist in [`matrix.md`](matrix.md) beschrieben. Raum:
 `#hector9000:matrix.c3re.de` (öffentlich, unverschlüsselt, offen für andere Homeserver; private Räume verschlüsselt dieser
 Server zwangsweise, dort könnte der Bot nichts lesen). Raumversion 12: Der Ersteller hat alle Rechte, steht aber nicht in
-`m.room.power_levels`. Der Token liegt nur auf dem Pi in `notify.json`. Weil der Raum öffentlich ist, steht die
-Mindest-Stufe für Fehlermeldungen dort auf `critical`.
+`m.room.power_levels`. Der Token liegt nur auf dem Pi in `notify.json`. Dort steht
+die Mindest-Stufe auf `warning` und die Nachrichtenart auf `m.text`: leere Flaschen und Probleme sollen in den Raum (Wunsch des
+Betreibers), und bei `m.notice` klingelt bei den meisten niemand. Was wie oft kommt, steht in `matrix.md`.
 
 ## 5. Regeln und Entscheidungen
 

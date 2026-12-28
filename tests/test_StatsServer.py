@@ -248,6 +248,44 @@ def test_error_events_reach_the_chat_once(app):
     assert len(app.backend.sent) == 1 and "Gin leer" in app.backend.sent[0]
 
 
+def _bottles(app, *empty, retained=False):
+    app.on_mqtt(Events.TOPIC_BOTTLES, Events.bottles_event(empty, {}), app.clock(), retained)
+    app.notifier.process(app.clock())
+    sent, app.backend.sent[:] = list(app.backend.sent), []
+    return sent
+
+
+def test_an_empty_bottle_is_told_once_and_so_is_the_new_one(app):
+    app.bottle_names = lambda: {"gin": "Gin", "rum": "Rum"}
+    assert ["Gin ist leer" in t for t in _bottles(app, "gin")] == [True]
+    app.clock_obj.t += 7200
+    assert _bottles(app, "gin") == []                       # published again for another reason
+    assert ["Rum ist leer" in t for t in _bottles(app, "gin", "rum", "<b>")] == [True]
+    assert ["Gin ist wieder da" in t for t in _bottles(app, "rum")] == [True]
+    assert len(_bottles(app, "gin", "rum")) == 1            # empty again within the hour
+    app.on_mqtt(Events.TOPIC_BOTTLES, "[1", app.clock())
+    app.on_mqtt(Events.TOPIC_BOTTLES, '{"empty": [["gin"], 3]}', app.clock())
+
+
+def test_a_restart_does_not_repeat_the_empty_bottles(app):
+    app.bottle_names = lambda: {"gin": "Gin"}
+    assert len(_bottles(app, "gin")) == 1
+    app.notifier = N.Notifier([app.backend], clock=app.clock_obj)
+    assert _bottles(app, "gin", retained=True) == []
+    assert ["wieder da" in t for t in _bottles(app)] == [True]
+
+
+def test_an_empty_bottle_is_no_second_message_as_a_dosing_error(tmp_path):
+    env = {"HECTOR_STATE_DIR": str(tmp_path), "HECTOR_ADMIN_PASSWORD": "s3cret-pass"}
+    a = SS.build_app(type("Args", (), {"demo": False, "port": None})(), env)
+    told = []
+    a.notifier.notify = lambda level, message, **k: told.append(message)
+    for text in ("Mule: Vodka (40 ml) " + Events.BOTTLE_TIMEOUT, "Mule: Vodka (40 ml) wurde nicht dosiert - Arm"):
+        a.recorder.handle(Events.TOPIC_ERROR, Events.error_event("dosing", text), 1_790_000_000.0)
+    assert told == ["Mule: Vodka (40 ml) wurde nicht dosiert - Arm"]
+    assert len(a.store.recent_errors()) == 2                # the dashboard still shows both
+
+
 # --------------------------------------------------------------------- admin ---
 def test_overview_has_everything_the_dashboard_needs(app):
     seed_demo(app.store, app.clock(), days=7)

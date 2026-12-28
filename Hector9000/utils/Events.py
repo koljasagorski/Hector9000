@@ -111,6 +111,10 @@ def dose_finished(drink_id, status, duration_s, failed=None, now=None):
     })
 
 
+# In the text of a dosing error: this bottle is already reported by event/bottles.
+BOTTLE_TIMEOUT = "wurde nicht (vollständig) dosiert - Flasche leer oder Ventil klemmt?"
+
+
 def bottles_event(empty, missing):
     """empty: codes, missing: drink id -> names of its empty ingredients (only drinks that miss one)."""
     return json.dumps({"empty": sorted(empty), "drinks": {str(i): names for i, names in missing.items()}},

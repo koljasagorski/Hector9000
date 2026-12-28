@@ -15,6 +15,9 @@ DISK_WARN, DISK_OK = 90.0, 85.0
 MEM_WARN, MEM_OK = 92.0, 85.0
 PROCESS_GRACE_S = 60          # a process may be missing this long (restart)
 BOTTLE_LOW_PCT = 15.0
+# A weak power supply dips for a moment many times a day: one message, not one per dip.
+POWER_AGAIN_S = 24 * 3600     # still dipping: say it again after this time
+POWER_OK_S = 6 * 3600         # so long without a dip: it is fixed
 
 
 class Watchdog:
@@ -24,6 +27,7 @@ class Watchdog:
         self.expected = expected_processes      # names that must run (None = don't check)
         self.missing_since = {}
         self.bottle_alerted = set()
+        self.power_told = self.power_last = None
 
     def check(self, health, processes, bottles, now):
         self._temperature(health.get("cpu_temp"))
@@ -31,7 +35,7 @@ class Watchdog:
                     "Speicherkarte zu %.0f %% voll", "Speicherplatz wieder in Ordnung")
         self._level("mem", health.get("mem_pct"), MEM_WARN, MEM_OK,
                     "Arbeitsspeicher zu %.0f %% belegt", "Arbeitsspeicher wieder in Ordnung")
-        self._power(health.get("throttled"))
+        self._power(health.get("throttled"), now)
         self._processes(processes, now)
         self._bottles(bottles)
 
@@ -53,14 +57,19 @@ class Watchdog:
         elif value < ok:
             self.resolve(key, ok_text)
 
-    def _power(self, value):
+    def _power(self, value, now):
         if value is None:
             return
         now_bits = value & 0x5            # under-voltage or throttled right now
         if now_bits:
+            self.power_last = now
+            if self.power_told is not None and now - self.power_told < POWER_AGAIN_S:
+                return
             reasons = ", ".join(SystemHealth.throttle_reasons(value & 0xF)) or "Netzteil"
-            self.notify("warning", "Stromversorgung schwach: %s - Netzteil prüfen" % reasons, "power")
-        else:
+            if self.notify("warning", "Stromversorgung schwach: %s - Netzteil prüfen" % reasons, "power"):
+                self.power_told = now
+        elif self.power_last is not None and now - self.power_last >= POWER_OK_S:
+            self.power_told = self.power_last = None
             self.resolve("power", "Stromversorgung wieder in Ordnung")
 
     def _processes(self, processes, now):
@@ -82,7 +91,8 @@ class Watchdog:
             if pct is None:
                 continue
             if pct <= BOTTLE_LOW_PCT:
-                if self.notify("warning", "%s fast leer (%d ml von %d ml übrig)" % (
+                # only info: an estimate from the assumed size. Really empty bottles: StatsApp.bottles_changed()
+                if self.notify("info", "%s fast leer (%d ml von %d ml übrig)" % (
                         b["name"], b["remaining_ml"], b["capacity_ml"]), key):
                     self.bottle_alerted.add(key)
             elif pct > BOTTLE_LOW_PCT + 10:

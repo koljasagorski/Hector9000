@@ -219,6 +219,7 @@ class StatsApp:
         self.last_health = {}
         self.expected_processes = None
         self.watchdog = None
+        self.empty = frozenset()              # codes of the bottles that the controller calls empty
 
     # ------------------------------------------------------------- auth ---
     def _blocked(self, ip, now):
@@ -336,7 +337,32 @@ class StatsApp:
         if topic == Events.TOPIC_SERVICE:
             state = (Events.parse(payload) or {}).get("state")
             self.service = state if state in Events.SERVICE_STATES else None
+        if topic == Events.TOPIC_BOTTLES:
+            try:
+                self.bottles_changed(Events.parse(payload))
+            except Exception as e:
+                log("bottles failed: %r" % e)
         self.recorder.handle(topic, payload, now, retained)
+
+    def bottles_changed(self, data):
+        """Tell the chat once that a bottle is empty and once that it is back. What was told is stored:
+        the event is retained and comes again with every start of this service."""
+        if not data or not isinstance(data.get("empty"), list):
+            return
+        names = self.bottle_names()
+        self.empty = frozenset(c for c in data["empty"] if isinstance(c, str) and c in names)
+        told = set(json.loads(self.store.get_meta("told_empty", "[]")))
+        after = set(told)
+        for code in sorted(self.empty - told):
+            if self.notifier.notify("error", "%s ist leer (oder das Ventil klemmt). Bitte die Flasche wechseln."
+                                    % names[code], key="empty:" + code):
+                after.add(code)
+        for code in sorted(told - self.empty):
+            if code in names:                 # otherwise it is not connected any more
+                self.notifier.resolve("empty:" + code, "%s ist wieder da." % names[code], told=True)
+            after.discard(code)
+        if after != told:
+            self.store.set_meta("told_empty", json.dumps(sorted(after)))
 
     def overview(self, now=None):
         now = self.clock() if now is None else now
@@ -751,10 +777,11 @@ def build_app(args, env=None):
     def publish(topic, payload, retained=False):
         publisher["fn"](topic, payload, retained)
 
-    recorder = StatsRecorder(
-        store,
-        on_error=lambda level, source, message: notifier.notify(
-            level, message, key="err:%s:%s" % (source, message), source=source, untrusted=True))
+    def on_error(level, source, message):
+        if Events.BOTTLE_TIMEOUT not in message:      # StatsApp.bottles_changed() tells that, once per bottle
+            notifier.notify(level, message, key="err:%s:%s" % (source, message), source=source, untrusted=True)
+
+    recorder = StatsRecorder(store, on_error=on_error)
     app = StatsApp(
         store, recorder, notifier, publish, load_admin_password(state_dir, env),
         bottle_names=lambda: read_bottle_names(find_hardware_db(env, state_dir)),

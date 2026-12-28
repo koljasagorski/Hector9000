@@ -32,7 +32,7 @@ def error(obj):
 
 # why an ingredient is missing, for the error list and the chat
 RESULT_TEXT = {
-    "timeout": "wurde nicht (vollständig) dosiert - Flasche leer oder Ventil klemmt?",
+    "timeout": Events.BOTTLE_TIMEOUT,
     "arm": "wurde nicht dosiert - Arm nicht in Position",
     "error": "wurde nicht dosiert - Fehler an Waage oder Ventil",
     "offline": "wurde nicht dosiert - der Hardware-Dienst antwortet nicht",

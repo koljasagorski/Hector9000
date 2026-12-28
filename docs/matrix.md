@@ -11,7 +11,7 @@ die Nachrichten nur ins Log. Mit demselben Konto und im selben Raum hört Hector
 | `!hilfe` | alle | Liste der Befehle |
 | `!status` | alle | geöffnet/gesperrt/aus, laufender Drink, fehlende Dienste, Laufzeit, Temperatur |
 | `!statistik` | alle | Drinks und Liter heute und insgesamt, die beliebtesten |
-| `!flaschen` | alle | geschätzte Füllstände |
+| `!flaschen` | alle | geschätzte Füllstände, leere Flaschen |
 | `!sperren` / `!entsperren` | Moderatoren | dasselbe wie „Außer Betrieb“ in den Einstellungen am Display |
 | `!aus` / `!an` | Moderatoren | gesperrt, dazu Display schwarz, LEDs dunkel, Glocke stumm / alles zurück |
 | `!glocke`, `!update` | Moderatoren | einmal läuten / neue Version suchen und einspielen |
@@ -92,6 +92,18 @@ dann gilt wieder `hector.env`. Der Haken „Fehler in den Matrix-Chat senden“ 
 | `HECTOR_MATRIX_MSGTYPE` | `m.text` | `m.notice` ist für Bots üblich und löst bei vielen Clients keine Benachrichtigung aus |
 
 Der Token wird weder geloggt noch im Admin-Dashboard angezeigt (`Notifier.status()` enthält ihn nie).
+
+## Was Hector von sich aus schreibt
+
+| Meldung | Stufe | Wie oft |
+|---|---|---|
+| „Vodka ist leer (oder das Ventil klemmt)“, danach „Vodka ist wieder da“ | `error` | je einmal, auch nach einem Neustart nicht noch einmal (`StatsApp.bottles_changed()`, Quelle: `event/bottles` des Controllers) |
+| Dosierfehler (Arm, Waage, Ventil, Hardware antwortet nicht), Dienst oder Prozess fehlt | `error` | gleiche Meldung höchstens einmal pro Stunde |
+| CPU ab 75 °C, SD-Karte ab 90 %, Arbeitsspeicher ab 92 % | `warning` (CPU ab 82 °C `critical`) | einmal pro Stunde, dann „wieder in Ordnung“ |
+| Unterspannung | `warning` | einmal am Tag; „wieder in Ordnung“ nach 6 Stunden ohne Einbruch |
+| „fast leer“ | `info` | nur eine Schätzung aus der angenommenen Flaschengröße, deshalb normalerweise nicht gesendet |
+
+Der Dosierfehler „Flasche leer oder Ventil klemmt?“ steht nur im Dashboard: im Chat meldet ihn schon die leere Flasche.
 
 ## Verhalten
 

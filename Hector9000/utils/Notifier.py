@@ -260,10 +260,11 @@ class Notifier:
         self._untrusted_times.append(now)
         return True
 
-    def resolve(self, key, message):
-        """Tell that a problem is gone - only if its alert was sent."""
+    def resolve(self, key, message, told=False):
+        """Tell that a problem is gone - only if its alert was sent. told=True: the caller knows
+        that it was, perhaps before a restart."""
         with self._lock:
-            if key not in self.active:
+            if key not in self.active and not (told and self.backends):
                 return False
             self.active.discard(key)
             self.sent_keys.pop(key, None)

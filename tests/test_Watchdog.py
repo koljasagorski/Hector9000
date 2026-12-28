@@ -85,3 +85,16 @@ def test_bottle_low_only_with_known_level_and_resolves_on_refill():
     bottles[1].update(remaining_pct=100.0, remaining_ml=700)
     w.check({}, None, bottles, 1)
     assert s.resolved[0][0] == "bottle:rum"
+
+
+def test_a_wobbly_power_supply_is_told_once_a_day():
+    w, s = dog()
+    for minute in range(0, 23 * 60, 10):            # a dip every 20 minutes
+        w.check({"throttled": 0x50005 if minute % 20 == 0 else 0x50000}, None, [], minute * 60)
+    assert len(s.alerts) == 1 and s.resolved == []
+    w.check({"throttled": 0x50005}, None, [], 25 * 3600)
+    assert len(s.alerts) == 2
+    w.check({"throttled": 0x50000}, None, [], 30 * 3600)
+    assert s.resolved == []
+    w.check({"throttled": 0x50000}, None, [], 31 * 3600)
+    assert [r[0] for r in s.resolved] == ["power"]

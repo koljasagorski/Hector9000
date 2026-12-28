@@ -218,6 +218,9 @@ class MatrixBot:
         if isinstance(relation, dict) and relation.get("rel_type") == "m.replace":
             return                    # an old message was corrected
         age = (event.get("unsigned") or {}).get("age")
+        sent = event.get("origin_server_ts")
+        if age is None and isinstance(sent, (int, float)):      # Synapse: no age for people of other servers
+            age = self.clock() * 1000 - sent
         if not isinstance(age, (int, float)) or age > MAX_AGE_S * 1000:
             return
         command = parse(content.get("body"))
@@ -326,6 +329,9 @@ class MatrixBot:
             if b["code"] not in known:
                 continue              # not connected any more
             left = b["remaining_ml"]
+            if b["code"] in self.app.empty:
+                lines.append("%s: leer, bitte wechseln" % b["name"])
+                continue
             lines.append("%s: %s" % (b["name"], "unbekannt" if left is None else "ca. %d ml von %d ml" % (
                 left, b["capacity_ml"])))
         return "\n".join(lines) or "Ich weiß gerade nicht, was angeschlossen ist."
