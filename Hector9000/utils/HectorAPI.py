@@ -18,6 +18,7 @@ def dose_result(result, ml=None, s=0.0, first_s=None):
     result: ok, timeout (nothing came for `timeout` seconds), aborted, arm (not in OUT position),
     error (scale or valve), offline (HectorRemote only: the server does not answer), jump (the weight
     jumped: somebody took, moved or touched the cup, or there is none; ml is what had arrived before).
+    full: the cup is full, or the valves were open too long for one drink; nothing more may go into it.
     ml: measured by the scale, None = unknown. s: seconds the valve was open.
     first_s: seconds until the first FIRST_G grams arrived, None = nothing came.
     """

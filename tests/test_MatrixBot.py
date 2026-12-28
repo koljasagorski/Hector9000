@@ -181,9 +181,23 @@ def test_everybody_may_ask(ask, app, server):
 
 
 @pytest.mark.parametrize("word", ["sperren", "entsperren", "aus", "an", "glocke", "update", "neustart", "neustart ja"])
-def test_guests_control_nothing(ask, app, word):
+def test_guests_control_nothing_if_only_moderators_may(ask, app, word, monkeypatch):
+    monkeypatch.setenv("HECTOR_MATRIX_CONTROL", "moderators")
     assert ask("!" + word) == ["Das dürfen nur Moderatoren dieses Raums."]
     assert app.published == []
+
+
+def test_everybody_in_the_room_controls(ask, app, server, monkeypatch):
+    monkeypatch.delenv("HECTOR_MATRIX_CONTROL", raising=False)
+    server.fail = {"m.room.power_levels": 500}          # the rights are not even asked
+    assert "gesperrt" in ask("!sperren")[0] and app.service == "locked"
+    assert "geöffnet" in ask("!an")[0]
+    ask("!glocke")
+    ask("!update")
+    ask("!neustart")
+    assert "neu" in ask("!neustart ja")[0]
+    assert [p[0].rsplit("/", 1)[1] for p in app.published] == ["set_service", "set_service", "ring", "update", "reboot"]
+    assert not any("power_levels" in a[1] for a in server.asked)
 
 
 @pytest.mark.parametrize("who", [BOSS, MOD])
@@ -235,7 +249,8 @@ def test_not_a_command(ask, app, more):
     assert ask(**dict({"body": "!aus", "sender": BOSS}, **more)) == [] and app.published == []
 
 
-def test_no_rights_without_an_answer_of_the_server(ask, app, server):
+def test_no_rights_without_an_answer_of_the_server(ask, app, server, monkeypatch):
+    monkeypatch.setenv("HECTOR_MATRIX_CONTROL", "moderators")
     for part in ("m.room.create", "m.room.power_levels"):
         for status in (403, 500):
             server.fail = {part: status}
