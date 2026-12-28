@@ -80,6 +80,7 @@ STATS_CACHE_S = 5
 LOGIN_FAILS = 5              # per minute and address, then 429
 GLOBAL_LOGIN_FAILS = 20      # per minute over all addresses, then 429 for strangers
 TRUST_S = 3600               # an address that logged in successfully is exempt from the global limit this long
+BOTTLE_MESSAGES_H = 24                  # "is empty" and "is back" in the chat, per hour (12 bottles, both)
 MQTT_CHECK_S = 300          # how often to look at what changes rarely: is the MQTT broker reachable on
                             # the LAN address, which versions are installed, did a service crash
 MAX_CONNECTIONS = 32         # simultaneous HTTP requests, more get a 503
@@ -220,6 +221,7 @@ class StatsApp:
         self.expected_processes = None
         self.watchdog = None
         self.empty = frozenset()              # codes of the bottles that the controller calls empty
+        self._bottle_told = []                # when the chat was told about bottles
 
     # ------------------------------------------------------------- auth ---
     def _blocked(self, ip, now):
@@ -352,13 +354,25 @@ class StatsApp:
         names = self.bottle_names()
         self.empty = frozenset(c for c in data["empty"] if isinstance(c, str) and c in names)
         told = set(json.loads(self.store.get_meta("told_empty", "[]")))
-        after = set(told)
+        after, now = set(told), self.clock()
+        self._bottle_told = [t for t in self._bottle_told if 0 <= now - t < 3600]
+
+        def may_tell():
+            """The room is public and the event comes from MQTT: a limit, whatever is sent there.
+            What was not told stays open and is told with the next event."""
+            if len(self._bottle_told) >= BOTTLE_MESSAGES_H:
+                return False
+            self._bottle_told.append(now)
+            return True
+
         for code in sorted(self.empty - told):
-            if self.notifier.notify("error", "%s ist leer (oder das Ventil klemmt). Bitte die Flasche wechseln."
+            if may_tell() and self.notifier.notify("error", "%s ist leer (oder das Ventil klemmt). Bitte die Flasche wechseln."
                                     % names[code], key="empty:" + code):
                 after.add(code)
         for code in sorted(told - self.empty):
             if code in names:                 # otherwise it is not connected any more
+                if not may_tell():
+                    continue
                 self.notifier.resolve("empty:" + code, "%s ist wieder da." % names[code], told=True)
             after.discard(code)
         if after != told:

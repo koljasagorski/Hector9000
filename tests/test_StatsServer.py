@@ -267,6 +267,15 @@ def test_an_empty_bottle_is_told_once_and_so_is_the_new_one(app):
     app.on_mqtt(Events.TOPIC_BOTTLES, '{"empty": [["gin"], 3]}', app.clock())
 
 
+def test_a_flapping_bottle_cannot_flood_the_room(app):
+    app.bottle_names = lambda: {"gin": "Gin"}
+    sent = sum(len(_bottles(app, *(["gin"] if n % 2 == 0 else []))) for n in range(201))
+    assert sent == SS.BOTTLE_MESSAGES_H
+    app.clock_obj.t += 3601                                 # it ended empty, the room was last told "is back"
+    assert ["Gin ist leer" in t for t in _bottles(app, "gin")] == [True]
+    assert _bottles(app, "gin") == []
+
+
 def test_a_restart_does_not_repeat_the_empty_bottles(app):
     app.bottle_names = lambda: {"gin": "Gin"}
     assert len(_bottles(app, "gin")) == 1

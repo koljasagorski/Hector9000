@@ -97,7 +97,7 @@ Der Token wird weder geloggt noch im Admin-Dashboard angezeigt (`Notifier.status
 
 | Meldung | Stufe | Wie oft |
 |---|---|---|
-| „Vodka ist leer (oder das Ventil klemmt)“, danach „Vodka ist wieder da“ | `error` | je einmal, auch nach einem Neustart nicht noch einmal (`StatsApp.bottles_changed()`, Quelle: `event/bottles` des Controllers) |
+| „Vodka ist leer (oder das Ventil klemmt)“, danach „Vodka ist wieder da“ | `error` | je einmal, auch nach einem Neustart nicht noch einmal (`StatsApp.bottles_changed()`, Quelle: `event/bottles` des Controllers), zusammen höchstens 24 pro Stunde |
 | Dosierfehler (Arm, Waage, Ventil, Hardware antwortet nicht), Dienst oder Prozess fehlt | `error` | gleiche Meldung höchstens einmal pro Stunde |
 | CPU ab 75 °C, SD-Karte ab 90 %, Arbeitsspeicher ab 92 % | `warning` (CPU ab 82 °C `critical`) | einmal pro Stunde, dann „wieder in Ordnung“ |
 | Unterspannung | `warning` | einmal am Tag; „wieder in Ordnung“ nach 6 Stunden ohne Einbruch |
