@@ -141,6 +141,7 @@ Der Token wird weder geloggt noch im Admin-Dashboard angezeigt (`Notifier.status
 |---|---|---|
 | „Vodka ist leer (oder das Ventil klemmt)“, danach „Vodka ist wieder da“ | `error` | je einmal, auch nach einem Neustart nicht noch einmal (`StatsApp.bottles_changed()`, Quelle: `event/bottles` des Controllers), zusammen höchstens 24 pro Stunde |
 | „Becher bewegt oder hochgehoben bei Mojito: ich habe gestoppt und warte am Display auf ‚Ja, weiter‘“ | `warning` | einmal je Stopp und höchstens eine Meldung in 10 Minuten; die nächste sagt, wie oft es inzwischen passiert ist (`StatsApp.cup_moved()`) |
+| „Bitte leere meine Spendenkasse.“ (genau so, ohne Symbol und Namen davor) | immer, auch unter der Mindest-Stufe | alle 25 ausgeschenkten Cocktails, wenn die Gesamtzahl aus `!statistik` 25, 50, 75 … erreicht; abgebrochene und misslungene zählen nicht. Der Stand übersteht Neustarts und Updates, höchstens eine Meldung in 10 Minuten (`StatsApp.donations_tick()`) |
 | „… nicht mehr dosiert - der Becher ist voll, der Drink endet hier“ (Überlaufschutz) | `warning` | wie Dosierfehler |
 | Dosierfehler (Arm, Waage, Ventil, Hardware antwortet nicht), Dienst oder Prozess fehlt | `error` | gleiche Meldung höchstens einmal pro Stunde |
 | CPU ab 75 °C, SD-Karte ab 90 %, Arbeitsspeicher ab 92 % | `warning` (CPU ab 82 °C `critical`) | einmal pro Stunde, dann „wieder in Ordnung“ |

@@ -449,6 +449,12 @@ class StatsStore:
         with self.lock:
             self.con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
 
+    def served_count(self):
+        """All drinks ever served, also those that prune() deleted."""
+        with self.lock:
+            return int(self.get_meta("served_before", 0)) + self._one(
+                "SELECT COUNT(*) AS n FROM doses WHERE status IN ('ok', 'partial')")["n"]
+
     def dose_state(self):
         """Changes whenever a drink starts or ends and with every ingredient."""
         return self.changes["doses"], self.changes["pours"]
