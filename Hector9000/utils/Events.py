@@ -17,6 +17,7 @@
 #     Hector9000/event/facts       retained, from the statistics: numbers for the idle screen
 #     Hector9000/event/talks       retained, from the statistics: next talks for the idle screen (utils/Schedule.py)
 #     Hector9000/event/chat_text   retained, from the statistics: a line a moderator wrote in the chat (see chat_text_event)
+#     Hector9000/event/notice      retained, from the chat: the page "technical maintenance" of the display (see notice_event)
 #     Hector9000/get_stats         question of the display, answered on get_stats/return (see stats_answer)
 #     Hector9000/get_inventory     the same with what is in stock (utils/Inventory.py); save_inventory: an entry of the team
 #     Hector9000/event/error       something went wrong (source, message)
@@ -41,6 +42,7 @@ TOPIC_SET_FAULT = PREFIX + "set_fault"
 TOPIC_FACTS = PREFIX + "event/facts"
 TOPIC_TALKS = PREFIX + "event/talks"
 TOPIC_CHAT_TEXT = PREFIX + "event/chat_text"
+TOPIC_NOTICE = PREFIX + "event/notice"
 TOPIC_GET_STATS = PREFIX + "get_stats"
 TOPIC_GET_INVENTORY = PREFIX + "get_inventory"
 TOPIC_SAVE_INVENTORY = PREFIX + "save_inventory"    # {"code", "kind", "packs", "pack_ml", "price", "ref"} or {"undo": code, "id"}
@@ -177,6 +179,19 @@ def chat_text_event(text, seconds):
     """One line for the idle screen, shown for so many seconds at most. No text: an empty payload,
     which also takes the retained one away."""
     return json.dumps({"text": _text(text, 100), "s": int(seconds)}, ensure_ascii=False, separators=(",", ":")) if text else ""
+
+
+def notice_event(level, now):
+    """The page "technical maintenance" with the support level 1, 2 or 3 chosen, 0 = none. The broker keeps it, and
+    the display takes it away with an empty payload when somebody presses "Enter" there. id: which one that was."""
+    return json.dumps({"id": int(now * 1000), "level": level}, separators=(",", ":"))
+
+
+def clean_notice(data):
+    """{"id", "level"} of an event, None if there is no such page."""
+    if not isinstance(data, dict) or isinstance(data.get("id"), bool) or not isinstance(data.get("id"), int):
+        return None
+    return {"id": data["id"], "level": data.get("level") if data.get("level") in (1, 2, 3) else 0}
 
 
 def facts_event(stats):
