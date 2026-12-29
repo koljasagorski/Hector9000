@@ -262,6 +262,12 @@ dann fährt der Arm zurück, auch nach Stopp oder Fehler. Die Waage wird nicht g
 Der Controller führt den Zustand (`set_service`, `event/service` retained, Datenbank-Einstellung `service`) und lehnt
 Bestellungen ab, wenn er nicht `open` ist. Display (`js/service.js`), LED-Streifen und Chat richten sich danach. Steht noch
 nichts in der Datenbank (`null`), meldet das Display einmal, was es selbst gespeichert hatte: eine Sperre von früher bleibt.
+**Außer Betrieb** (2026-12-29, `fault` in `event/service`, Datenbank-Einstellung `fault`) ist gesperrt plus „Out of order atm“
+auf dem Display, bis jemand entsperrt. Von Hand: Einstellungen, `!defekt`. Von selbst (`HectorController._judge_drink`):
+Hardware-Dienst verstummt mitten im Drink oder antwortet zweimal nicht (außer beim Reinigen), Waage nach einem Fehler tot
+oder ein Ventil geht nicht zu, Arm/Waage/Ventil stören bei zwei Drinks in Folge, Prozess `server` fehlt über eine Minute
+(`StatsApp.server_gone`). Läuft der Controller selbst nicht, zeigt das Display den Bildschirm von sich aus. Nicht kritisch:
+leere Flasche, Becher bewegt, fehlt oder zu voll, CPU warm, Netzteil schwach.
 Der Bot (`utils/MatrixBot.py`, Thread in `StatsServer.py`) ist in [`matrix.md`](matrix.md) beschrieben. Raum:
 `#hector9000:matrix.c3re.de` (öffentlich, unverschlüsselt, offen für andere Homeserver; private Räume verschlüsselt dieser
 Server zwangsweise, dort könnte der Bot nichts lesen). Raumversion 12: Der Ersteller hat alle Rechte, steht aber nicht in

@@ -105,8 +105,10 @@ def app(server):
         published.append((topic, payload, retained))
         if not a.controller:
             return
-        if topic == SS.TOPIC_SET_SERVICE:          # the controller confirms
-            a.on_mqtt(Events.TOPIC_SERVICE, Events.service_event(payload).encode(), clock(), True)
+        if topic in (SS.TOPIC_SET_SERVICE, Events.TOPIC_SET_FAULT):          # the controller confirms
+            broken = Events.clean_fault(json.loads(payload), clock()) if topic == Events.TOPIC_SET_FAULT else None
+            a.on_mqtt(Events.TOPIC_SERVICE, Events.service_event("locked" if broken else payload, broken or (
+                a.fault if payload != "open" else None)).encode(), clock(), True)
         if topic in (M.TOPIC_BOTTLE_EMPTY, M.TOPIC_BOTTLE_LOCK, "Hector9000/bottle_refilled"):
             if topic == M.TOPIC_BOTTLE_LOCK:
                 order = json.loads(payload)
@@ -153,6 +155,7 @@ def ask(bot, server):
 @pytest.mark.parametrize("text,command", [
     ("!status", "status"), ("! Status", "status"), ("hector status", "status"), ("Hector9000: Statistik", "stats"),
     ("@hector9000:matrix.c3re.de status?", "status"), ("!AUS", "off"), ("!ein", "open"), ("!neustart  ja", "reboot_yes"),
+    ("!defekt", "defect"), ("!Defekt Pumpe klemmt", "defect"), ("!out of order", "defect"), ("!außer Betrieb", "defect"), ("!repariert", "open"),
     ("!kaffee", ""), ("hector ist kaputt", ""), ("status", None), ("bitte aus", None), ("hectorstatus", None),
     ("!", None), ("", None), (None, None), (7, None), ("!status " + "x" * 300, None)])
 def test_only_what_is_meant_for_hector_is_a_command(text, command):
@@ -526,3 +529,25 @@ def test_a_moved_cup_is_told_once_and_never_floods(app, server):
     app.clock.t += SS.CUP_MESSAGES_S
     cup(drink="x" * 300)
     assert len(sent) == 2 and "noch 3-mal" in sent[1][1] and len(sent[1][1]) < 300
+
+
+# ----------------------------------------------------------- out of order --
+def test_out_of_order_and_back(ask, app, monkeypatch):
+    monkeypatch.delenv("HECTOR_MATRIX_CONTROL", raising=False)
+    assert "Out of order" in ask("!defekt Pumpe klemmt")[0] and app.service == "locked"
+    assert app.fault["reason"] == "Pumpe klemmt" and app.fault["by"] == "chat"
+    assert "schon außer Betrieb" in ask("!defekt")[0]
+    assert "Pumpe klemmt" in ask("!status")[0]
+    assert "außer Betrieb" in ask("!sperren")[0]
+    assert "geöffnet" in ask("!entsperren")[0] and app.fault is None
+    assert app.notifier.queue == []                 # the bot has said it already
+    assert ask("!defekt https://x.org") == ["Adressen zeige ich nicht an."] and app.fault is None
+    app.recorder.live = {"state": "dosing"}
+    assert "wird noch fertig" in ask("!defekt")[0]
+
+
+def test_out_of_order_not_confirmed_or_not_allowed(ask, app, monkeypatch):
+    app.controller = False
+    assert "nicht bestätigt" in ask("!defekt")[0]
+    monkeypatch.setenv("HECTOR_MATRIX_CONTROL", "moderators")
+    assert ask("!defekt") == ["Das dürfen nur Moderatoren dieses Raums."]

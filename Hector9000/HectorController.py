@@ -41,6 +41,10 @@ RESULT_TEXT = {
 }
 
 
+# results of a dose that may mean: broken, not only a bottle or a cup
+TROUBLE = ("arm", "error", "offline")
+
+
 # settings
 class HectorController:
 
@@ -77,6 +81,14 @@ class HectorController:
     scale_ref = None        # None: never calibrated here, HectorConfig counts
     scale_empty = None
     service = None          # Events.SERVICE_STATES, None: never decided
+    # Out of order: locked, and the display says so, until somebody opens Hector again. By hand (display, chat),
+    # by the watchdog of the statistics, or after a drink, see _judge_drink().
+    fault = None            # {"reason", "by", "ts"}
+    trouble = None          # (kind, [texts]) of this drink: "silent" (no answer at the start) or one of TROUBLE
+    trouble_before = False  # the last drink had trouble with arm, scale or valve
+    # The hardware server answers nobody while it cleans: then no answer is no fault. Seconds, rather too long.
+    MAINTENANCE_S = {"cleanMe": 1200, "dryMe": 400, "openAllValves": 60, "closeAllValves": 60, "pumpValve": 60}
+    maintenance_until = float("-inf")
     locked = frozenset()    # codes of the bottles that the team does not want to be used
     empty = frozenset()     # codes of the bottles from which nothing came, until they are changed
 
@@ -102,6 +114,7 @@ class HectorController:
         self.cup_stop = self._load_cup_stop()
         self.scale_ref = self._load_scale_ref()
         self.service = self._load_service()
+        self.fault = self._load_fault()
         self.alcohol = self._load_alcohol()
         drinks.set_alcohol(self.alcohol)
         drinks.set_own(self._load_own()["drinks"])
@@ -352,7 +365,38 @@ class HectorController:
         return state if state in Events.SERVICE_STATES else None
 
     def _publish_service(self):
-        self._publish_event(Events.TOPIC_SERVICE, Events.service_event(self.service), retain=True)
+        self._publish_event(Events.TOPIC_SERVICE, Events.service_event(self.service, self.fault), retain=True)
+
+    def _load_fault(self):
+        try:
+            return Events.clean_fault(json.loads(self.db.load_Setting("fault", "null")))
+        except Exception as e:
+            warning("fault not loaded: %s" % e)
+            return None
+
+    def _save_service(self):
+        try:
+            self.db.save_Setting("fault", json.dumps(self.fault))
+            self.db.save_Setting("service", self.service)
+        except Exception as e:      # it counts until the next start
+            self.report_error("controller", "Sperre nicht gespeichert: %s" % e)
+
+    def _set_fault(self, fault):
+        """Out of order from now on. The first reason stays until somebody opens Hector again."""
+        if not self.fault:
+            self.fault, self.service = fault, "locked"
+            self._save_service()
+            self.report_error("controller", "%s: %s" % (Events.OUT_OF_ORDER, fault["reason"] or "von Hand gemeldet"), "critical")
+        self._publish_service()
+
+    def _do_set_fault(self, msg):
+        fault = None if getattr(msg, "retain", False) else Events.clean_fault(Events.parse(msg.payload), time.time())
+        if not fault:
+            warning("ignored set_fault")
+        elif fault["by"] == "watchdog" and self.service == "off":
+            debug("switched off: the watchdog tells it again when Hector is on")
+        else:
+            self._set_fault(fault)
 
     def _do_set_service(self, msg):
         state = msg.payload.decode("utf-8", "replace")
@@ -360,10 +404,9 @@ class HectorController:
             warning("ignored set_service")
         else:
             self.service = state
-            try:
-                self.db.save_Setting("service", state)
-            except Exception as e:      # it counts until the next start
-                self.report_error("controller", "Sperre nicht gespeichert: %s" % e)
+            if state == "open":         # locked or off: still out of order
+                self.fault, self.trouble_before = None, False
+            self._save_service()
         self._publish_service()
 
     def _load_alcohol(self):
@@ -633,6 +676,41 @@ class HectorController:
                 drinkid, status, time.time() - started, failed))
             self._flush()
             self.ended = time.monotonic()
+            self._judge_drink(status)
+
+    def _dose_trouble(self, kind, message):
+        """What went wrong, told after the drink: together with "out of order" it is one message in the chat."""
+        error("dosing: " + message)
+        self.trouble = (kind, (self.trouble[1] if self.trouble else []) + [message])
+
+    def _judge_drink(self, status):
+        """Can Hector go on? The arm is in, the display has shown the result. A single error of arm, scale or
+        valve may have been a hand or a loose contact, so it takes a second sign; a server that falls silent
+        in the middle of a drink does not."""
+        trouble, self.trouble = self.trouble, None
+        if not trouble:
+            if status in ("ok", "partial"):
+                self.trouble_before = False
+            return
+        kind, texts = trouble
+        broken = self._is_broken(kind)
+        if kind in ("arm", "error"):
+            self.trouble_before = True
+        if broken:
+            self._set_fault(Events.clean_fault({"reason": texts[0], "by": "auto"}, time.time()))
+            return
+        for text in texts:
+            self._publish_event(Events.TOPIC_ERROR, Events.error_event("dosing", text))
+
+    def _is_broken(self, kind):
+        if kind == "offline":
+            return True
+        if kind == "silent":            # busy or just starting? ask once more
+            return time.monotonic() > self.maintenance_until and self.hector.drink_start() is False
+        if self.trouble_before:
+            return True                 # two drinks in a row
+        # None: the server does not answer, it restarts when a valve does not close. unknown: the scale is dead
+        return kind == "error" and self.hector.glass_check() in (None, "unknown")
 
     def _dose_drink(self, msg, drinkid, failed):
         debug("start dosing drink")
@@ -676,7 +754,7 @@ class HectorController:
     def _pour_drink(self, msg, drink, plan, failed, step):
         """Pours all ingredients. Returns the status of the drink."""
         if self.hector.drink_start() is False:
-            self.report_error("dosing", "%s: der Hardware-Dienst antwortet nicht" % drink["name"])
+            self._dose_trouble("silent", "%s: der Hardware-Dienst antwortet nicht" % drink["name"])
             return "failed"
         if self.hector.is_aborted():
             return "aborted"
@@ -734,8 +812,11 @@ class HectorController:
                 if dosed["ok"] and changed:
                     self._publish_event(Events.TOPIC_REFILLED, Events.refilled_event(ing["code"]))
                 if not dosed["ok"]:
-                    self.report_error("dosing", "%s: %s (%d ml) %s" % (
-                        drink["name"], ing["name"], rest["ml"], RESULT_TEXT[dosed["result"]]))
+                    text = "%s: %s (%d ml) %s" % (drink["name"], ing["name"], rest["ml"], RESULT_TEXT[dosed["result"]])
+                    if dosed["result"] in TROUBLE:
+                        self._dose_trouble(dosed["result"], text)
+                    else:
+                        self.report_error("dosing", text)
                 if dosed["result"] != "timeout":
                     break
                 had = min(ing["ml"] - 1, had + max(0, int(dosed["ml"] or 0)))
@@ -846,6 +927,9 @@ class HectorController:
               ", msg: " + str(msg.payload))
         try:
             currentTopic = msg.topic
+            takes_s = self.MAINTENANCE_S.get(currentTopic.replace(self.TopicPrefix, "", 1))
+            if takes_s:
+                self.maintenance_until = max(self.maintenance_until, time.monotonic() + takes_s)
             if ("/Hardware/" in currentTopic or "/LEDStrip/" in currentTopic
                     or "/event/" in currentTopic or "/status/" in currentTopic):
                 return  # ignore own Hardware calls, LED messages and events
@@ -880,6 +964,8 @@ class HectorController:
                 self._do_scale_calibrate(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_service:
                 self._do_set_service(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_fault:
+                self._do_set_fault(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_alcohol:
                 self._do_set_alcohol(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_own_drinks:

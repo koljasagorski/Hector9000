@@ -13,7 +13,7 @@
 #     Hector9000/event/bottles     retained: which bottles are empty, which drinks miss something
 #     Hector9000/event/refilled    an empty bottle was changed (code)
 #     Hector9000/event/glass       retained: is the check for an empty glass switched on, which jump of the weight stops
-#     Hector9000/event/service     retained: is Hector open, locked or switched off
+#     Hector9000/event/service     retained: is Hector open, locked or switched off, and is it out of order
 #     Hector9000/event/facts       retained, from the statistics: numbers for the idle screen
 #     Hector9000/event/talks       retained, from the statistics: next talks for the idle screen (utils/Schedule.py)
 #     Hector9000/event/chat_text   retained, from the statistics: a line a moderator wrote in the chat (see chat_text_event)
@@ -36,6 +36,7 @@ TOPIC_BOTTLES = PREFIX + "event/bottles"
 TOPIC_REFILLED = PREFIX + "event/refilled"
 TOPIC_GLASS = PREFIX + "event/glass"
 TOPIC_SERVICE = PREFIX + "event/service"
+TOPIC_SET_FAULT = PREFIX + "set_fault"
 TOPIC_FACTS = PREFIX + "event/facts"
 TOPIC_TALKS = PREFIX + "event/talks"
 TOPIC_CHAT_TEXT = PREFIX + "event/chat_text"
@@ -51,6 +52,7 @@ TOPIC_STATUS = PREFIX + "status/"
 LEVELS = ("info", "warning", "error", "critical")
 PHASES = ("arm_out", "glass", "pour", "poured", "refill", "cup", "aborted", "arm_in", "end")
 SERVICE_STATES = ("open", "locked", "off")
+FAULT_BY = ("auto", "watchdog", "display", "chat")     # who found out that Hector is out of order
 STATUSES = ("ok", "partial", "failed", "aborted")
 
 # nobody should be able to flood the database through MQTT
@@ -138,10 +140,33 @@ def glass_event(on, jump, ref=None):
     return json.dumps({"check": bool(on), "jump": int(jump), "calibrated": bool(ref)}, separators=(",", ":"))
 
 
-def service_event(state):
+# Begins the entry in the list of errors. The chat learns it from event/service (StatsApp.fault_changed()).
+OUT_OF_ORDER = "Außer Betrieb"
+
+
+def service_event(state, fault=None):
     """state: one of SERVICE_STATES, or None as long as nobody has ever decided: then the display tells
-    what it had stored itself (before there was this event)."""
-    return json.dumps({"state": state}, separators=(",", ":"))
+    what it had stored itself (before there was this event).
+    fault: {"reason", "by" (FAULT_BY), "ts"} while Hector is out of order. It is locked then, so a display
+    that does not know this shows at least the lock."""
+    data = {"state": state}
+    if fault:
+        data["fault"] = fault
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
+def fault_order(reason, by):
+    return json.dumps({"reason": _text(reason), "by": by}, ensure_ascii=False)
+
+
+def clean_fault(data, now=None):
+    """The fault in an order or an event as a new dict, None if it is none."""
+    if not isinstance(data, dict) or data.get("by") not in FAULT_BY:
+        return None
+    ts = data.get("ts") if now is None else now
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)):
+        return None
+    return {"reason": " ".join(_text(data.get("reason") or "").split()), "by": data["by"], "ts": int(ts)}
 
 
 def chat_text_event(text, seconds):

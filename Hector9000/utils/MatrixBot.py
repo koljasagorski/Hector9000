@@ -7,7 +7,7 @@
 #   "Chat", or hector.env) and no extra libraries. See docs/matrix.md.
 #
 #     !hilfe !status !statistik !flaschen !karte !fahrplan !zuletzt !fehler !waage    everybody in the room
-#     !sperren !entsperren !aus !an !glocke !update !neustart !leer !voll !licht      everybody in the room as well; with
+#     !defekt !sperren !entsperren !aus !an !glocke !update !neustart !leer !voll !licht      everybody in the room as well; with
 #                                HECTOR_MATRIX_CONTROL=moderators only moderators and admins of the room
 #     !abbrechen !alkohol !flasche sperren/frei !text          only moderators and admins of the room; with
 #                                HECTOR_MATRIX_CONTROL=open everybody
@@ -62,6 +62,8 @@ COMMANDS = {
     "flaschen": "bottles", "bottles": "bottles",
     "sperren": "locked", "lock": "locked",
     "entsperren": "open", "unlock": "open",
+    "out of order": "defect", "außer betrieb": "defect", "ausser betrieb": "defect", "ooo": "defect",
+    "defekt aus": "open", "defekt ende": "open", "repariert": "open",
     "aus": "off", "ausschalten": "off", "off": "off",
     "an": "open", "ein": "open", "einschalten": "open", "on": "open",
     "glocke": "bell", "bell": "bell",
@@ -79,7 +81,7 @@ COMMANDS = {
 }
 # words -> command that takes what follows them
 ARGUMENTS = {
-    "leer": "bottle_empty", "voll": "bottle_full",
+    "defekt": "defect", "leer": "bottle_empty", "voll": "bottle_full",
     "flasche sperren": "bottle_lock", "flasche frei": "bottle_unlock", "flasche freigeben": "bottle_unlock",
     "flasche entsperren": "bottle_unlock", "flasche": "bottle",
     "text": "text", "licht": "light", "led": "light",
@@ -106,6 +108,7 @@ HELP = """Das kann ich:
 !fahrplan – die nächsten Talks
 Steuern:
 !sperren / !entsperren – keine Bestellungen annehmen / wieder annehmen
+!defekt – „Out of order“ aufs Display und sperren, gern mit Grund: !defekt Pumpe klemmt (zurück mit !entsperren)
 !aus / !an – Display, LEDs und Glocke aus und gesperrt / wieder da
 !leer Rum / !voll Rum – Flasche als leer melden / ist gewechselt
 !licht rot – LEDs für eine Minute färben (!licht zeigt die Farben)
@@ -517,8 +520,35 @@ class MatrixBot:
         body = json.loads(self.app.action(name, args or {}, source="chat")[2].decode("utf-8"))
         return text if body.get("ok") else "Geht nicht: %s" % body.get("error")
 
+    def _defect(self, said):
+        """The reason goes into this room and the list of errors, never on the display."""
+        if self.app.fault:
+            return "Ich bin schon %s." % self._fault()
+        reason = ""
+        if said.strip():
+            reason, why = clean_text(said)
+            if not reason:
+                return why
+        busy = self._busy()
+        done = self._do("fault", None, {"reason": reason})
+        if done:
+            return done
+        if busy:
+            return "Der Drink, den ich gerade mixe, wird noch fertig. Danach bin ich außer Betrieb. Sofort stoppen: !abbrechen (nur Moderatoren)."
+        for _ in range(STATE_WAIT_S * 5):
+            if self.app.fault:
+                return "🚨 Ich bin jetzt außer Betrieb und gesperrt. Auf dem Display steht „Out of order“. Wenn alles wieder geht: !entsperren"
+            self.sleep(0.2)
+        return "Meine Steuerung hat das nicht bestätigt. !status zeigt, wie es steht."
+
+    def _fault(self):
+        fault = self.app.fault
+        return "außer Betrieb 🚨 seit %s%s" % (clock_time(fault["ts"]), fault["reason"] and " (%s)" % fault["reason"][:160])
+
     def _set_service(self, state):
         if self.app.service == state:
+            if self.app.fault:
+                return "Ich bin %s und %s. Wenn alles wieder geht: !entsperren" % (self._fault(), SERVICE_TEXT[state])
             return "Ich bin schon %s." % SERVICE_TEXT[state]
         busy = self.app.recorder.live.get("state") == "dosing"
         done = self._do("service", None, {"state": state})
@@ -536,6 +566,8 @@ class MatrixBot:
     def _status(self):
         live, health = self.app.recorder.live, self.app.last_health or {}
         lines = ["Ich bin %s." % SERVICE_TEXT.get(self.app.service, "in unbekanntem Zustand")]
+        if self.app.fault:
+            lines.append("Ich bin %s. Wenn alles wieder geht: !entsperren" % self._fault())
         if live.get("state") == "dosing":
             lines.append("Ich mixe gerade: %s (%d %%)" % (live.get("drink") or "einen Drink", live.get("progress") or 0))
         away = sorted(n for n, s in dict(self.app.recorder.services).items() if s.get("state") != "online")

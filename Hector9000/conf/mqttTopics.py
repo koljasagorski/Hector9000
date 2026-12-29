@@ -12,6 +12,7 @@ class APITopics:
     set_cup_stop = "set_cup_stop"       # grams, one of HectorController.CUP_STOPS: a jump of the weight stops the pump, 0 = off
     scale_calibrate = "scale_calibrate"     # "empty": nothing stands on the scale; then the grams that stand there now
     set_service = "set_service"     # "open", "locked" (no orders) or "off" (also dark and silent), see event/service
+    set_fault = "set_fault"         # {"reason", "by"}: out of order, locked until set_service "open", see Events.service_event
     set_alcohol = "set_alcohol"     # {"name": drink, "ml": {code: ml}}: how much of its spirits a drink gets
     get_own_drinks = "get_own_drinks"       # drinks made on the display, the bottles and limits for the editor
     save_own_drink = "save_own_drink"       # {"name", "ingredients": [{"code", "ml"}]}, with "id": change it

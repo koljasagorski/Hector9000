@@ -359,8 +359,17 @@ def test_a_server_that_dies_does_not_hang_the_controller(hector):       # no ser
     assert hector.done(6)["status"] == "failed" and time.monotonic() - killed < 4
     assert [s["phase"] for s in hector.steps()[-3:]] == ["poured", "arm_in", "end"]
     assert hector.steps("poured")[-1]["result"] == "offline"
+    hector.wait(lambda: hector.all("event/service"), 5, "out of order")     # nobody can pour any more
+    service = json.loads(hector.all("event/service")[-1])
+    assert service["state"] == "locked" and "antwortet nicht" in service["fault"]["reason"]
     errors = [json.loads(p) for p in hector.all("event/error")]
-    assert len(errors) == 1 and "antwortet nicht" in errors[0]["message"]
+    assert len(errors) == 1 and "antwortet nicht" in errors[0]["message"] and errors[0]["level"] == "critical"
+    hector.order()
+    hector.wait(lambda: hector.steps("end"), 5, "refused")
+    assert hector.steps()[0]["status"] == "aborted" and not hector.all("event/dose_done")
+    hector.send("set_service", "open")
+    hector.wait(lambda: hector.all("event/service"), 3, "open again")
+    assert json.loads(hector.all("event/service")[-1]).get("fault") is None
     hector.send("get_drinks")
     hector.wait(lambda: hector.all("get_drinks/return"), 3, "the controller")
 

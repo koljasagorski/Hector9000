@@ -52,6 +52,9 @@ Statt `!status` geht auch `Hector status`. Der Code steht in `utils/MatrixBot.py
   weckt eine Berührung für 30 Sekunden den Sperrbildschirm; in den Einstellungen lässt sich Hector dann auch dort einschalten.
 * Der Zustand (`open`, `locked`, `off`) gehört dem Controller: `Hector9000/set_service` ändert ihn, `Hector9000/event/service`
   (retained) sagt ihn allen, er übersteht einen Neustart. Bestellungen lehnt der Controller dann selbst ab.
+* **`!defekt`** (auch `!out of order`, mit Grund dahinter, wenn man will) sperrt Hector und schreibt „Out of order“ aufs
+  Display. Der Grund steht nur hier im Raum und in der Fehlerliste, nicht auf dem Display. `!entsperren` hebt es auf.
+  Schaltet sich Hector selbst ab oder meldet es jemand am Display, schreibt der Bot das einmal in den Raum, ebenso das Ende.
 * Was geschrieben wurde, während der Bot weg war, führt er nie aus, ebenso nichts, was älter als zwei Minuten ist.
   Höchstens 10 Befehle pro Minute und Person und 40 im Raum. Er antwortet mit `m.notice`, darauf reagieren andere Bots nicht.
 * Der Bot tritt dem Raum selbst bei und setzt seinen Anzeigenamen auf „Hector9000“.
