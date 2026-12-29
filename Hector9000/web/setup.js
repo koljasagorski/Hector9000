@@ -246,7 +246,9 @@ window.HectorSetup = function (ui) {
             film(),
             h("section", { class: "card" }, [ui.head("Aussehen"),
                 choice("LEDs", "", s.led, [["theme", "Wie Display"], ["random", "Zufall"], ["idle", "Ruhe"], ["off", "Aus"]], function (v) { ui.run("led_mode", { mode: v }); }),
-                choice("Farbe des Displays", "", s.theme, H.THEMES, function (v) { ui.run("theme", { theme: v }); })])]);
+                choice("Farbe des Displays", "", s.theme, H.THEMES, function (v) { ui.run("theme", { theme: v }); }),
+                choice("Länderflaggen", s.flags === null ? "Das Display antwortet nicht, dort ist das gespeichert." : "Flaggen und Farben hinter den Sprachen der ersten Frage.",
+                    s.flags, [[true, "An"], [false, "Aus"]], function (v) { ui.run("flags", { on: v }); })])]);
     }
 
     return { load: load, drinks: drinks, positions: positions, switches: switches };

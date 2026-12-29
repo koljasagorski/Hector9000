@@ -23,6 +23,7 @@ class APITopics:
     delete_ingredient = "delete_ingredient"     # {"code"}, only what was made with save_ingredient
     open_settings = "open_settings"     # for the display: open the settings once without the password, it answers on /return
     set_no_alcohol = "set_no_alcohol"   # "1", "0" or "?": for the display (its lock of alcohol), it answers on /return
+    set_flags = "set_flags"             # "1", "0" or "?": for the display (flags behind the languages), it answers on /return
     bottle_refilled = "bottle_refilled"   # code of the ingredient: the empty bottle was changed
     bottle_lock = "bottle_lock"           # {"code", "locked": true or false}: no drinks with this bottle, it is not empty
     bottle_empty = "bottle_empty"         # code of the ingredient: the team sees that the bottle is empty

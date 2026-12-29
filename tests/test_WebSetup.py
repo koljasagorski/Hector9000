@@ -33,13 +33,14 @@ def app():
 
 
 def test_reading_asks_the_controller_and_the_display(app):
-    app.answers = {"get_setup": [("get_setup/return", json.dumps(SETUP))], "set_no_alcohol": [("set_no_alcohol/return", "1")]}
+    app.answers = {"get_setup": [("get_setup/return", json.dumps(SETUP))], "set_no_alcohol": [("set_no_alcohol/return", "1")],
+                   "set_flags": [("set_flags/return", "0")]}
     got = app.web.read(False)
-    assert got["setup"] == SETUP and got["fresh"] and got["switches"]["no_alcohol"] is True
+    assert got["setup"] == SETUP and got["fresh"] and got["switches"]["no_alcohol"] is True and got["switches"]["flags"] is False
     app.answers, app.sent = {}, []
     got = app.web.read(True)                    # a drink is made: the controller is not asked, the last answer stays
-    assert [s[0] for s in app.sent] == ["set_no_alcohol"] and got["setup"] == SETUP and not got["fresh"]
-    assert got["switches"]["no_alcohol"] is None        # the display is away: not known
+    assert [s[0] for s in app.sent] == ["set_no_alcohol", "set_flags"] and got["setup"] == SETUP and not got["fresh"]
+    assert got["switches"]["no_alcohol"] is None and got["switches"]["flags"] is None        # the display is away: not known
     assert not app.web._waiting
 
 
@@ -82,7 +83,15 @@ def test_the_lock_of_alcohol_is_what_the_display_says(app):
     assert app.web.switches()["no_alcohol"] is False
 
 
-@pytest.mark.parametrize("name,args", [("alcohol", {}), ("glass_check", {"on": 1}), ("cup_stop", {"grams": 15}), ("cup_stop", {"grams": True}),
+def test_the_flags_are_what_the_display_says(app):
+    assert app.web.action("flags", {"on": True}, False)[1] == 504 and app.sent == [("set_flags", "1", False)]
+    app.answers = {"set_flags": [("set_flags/return", "1")]}
+    assert app.web.action("flags", {"on": True}, True)[0]["ok"] and app.web.switches()["flags"] is True
+    app.answers = {"set_flags": [("set_flags/return", "0")]}
+    assert app.web.action("flags", {"on": False}, False)[0]["ok"] and app.web.switches()["flags"] is False
+
+
+@pytest.mark.parametrize("name,args", [("alcohol", {}), ("flags", {"on": "1"}), ("glass_check", {"on": 1}), ("cup_stop", {"grams": 15}), ("cup_stop", {"grams": True}),
                                        ("theme", {"theme": "x"}), ("theme", {"theme": []}), ("bottle_empty", {"code": "rum"}),
                                        ("bottle_lock", {"code": ["gin"], "on": True}), ("bottle_lock", {"code": "gin"})])
 def test_nonsense_is_not_sent(app, name, args):

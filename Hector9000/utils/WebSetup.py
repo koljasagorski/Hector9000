@@ -4,7 +4,7 @@
 #   WebSetup.py     the settings of the display in the web interface (/admin): drinks, bottles, switches
 #
 #   Nothing is stored here. The controller keeps the drinks, bottles and switches, the display keeps the lock of
-#   alcohol and the colours; both are asked and told over MQTT, exactly as the settings on the display do it. So
+#   alcohol, the flags and the colours; both are asked and told over MQTT, exactly as the settings on the display do it. So
 #   the web interface and the display always show the same. Whatever moves the hardware is not in here.
 #
 
@@ -29,7 +29,7 @@ REASONS = {
 }
 BUSY = "Es wird gerade ein Drink zubereitet. Gleich noch einmal versuchen."
 SILENT = "Hectors Steuerung antwortet nicht. Bitte nachsehen, ob die Änderung angekommen ist."
-NO_DISPLAY = "Das Display antwortet nicht. Dort ist die Alkoholsperre gespeichert."
+NO_DISPLAY = "Das Display antwortet nicht. Dort ist diese Einstellung gespeichert."
 
 # answered by the controller: action -> (topic, fields of the order)
 ORDERS = {
@@ -41,7 +41,7 @@ ORDERS = {
     "save_ingredient": ("save_ingredient", ("name", "alcohol")),
     "delete_ingredient": ("delete_ingredient", ("code",)),
 }
-ACTIONS = tuple(ORDERS) + ("bottle_empty", "bottle_lock", "glass_check", "cup_stop", "alcohol", "theme")
+ACTIONS = tuple(ORDERS) + ("bottle_empty", "bottle_lock", "glass_check", "cup_stop", "alcohol", "flags", "theme")
 
 
 class WebSetup:
@@ -54,6 +54,7 @@ class WebSetup:
         self.setup = None               # the last answer to get_setup
         self.glass = {}                 # Events.TOPIC_GLASS
         self.no_alcohol = None          # True or False as the display said, None = not known
+        self.flags = None               # the same for the flags behind the languages
         self.led = self.theme = None
 
     # ---------------------------------------------------------------- mqtt --
@@ -64,6 +65,8 @@ class WebSetup:
                 self.glass = Events.parse(payload) or {}
             elif topic == Events.TOPIC_NO_ALCOHOL + "/return" and not retained and text in ("0", "1"):
                 self.no_alcohol = text == "1"
+            elif topic == Events.TOPIC_FLAGS + "/return" and not retained and text in ("0", "1"):
+                self.flags = text == "1"
             elif topic == TOPIC_LED:
                 self.led = text[:20]
             elif topic == TOPIC_THEME:
@@ -96,7 +99,7 @@ class WebSetup:
         app = self.app
         return {"service": app.service, "fault": app.fault, "empty": sorted(app.empty), "locked": sorted(app.locked),
                 "missing": app.missing, "glass_check": self.glass.get("check"), "cup_stop": self.glass.get("jump"),
-                "no_alcohol": self.no_alcohol, "led": self.led, "theme": self.theme}
+                "no_alcohol": self.no_alcohol, "flags": self.flags, "led": self.led, "theme": self.theme}
 
     @staticmethod
     def _setup(text):
@@ -110,15 +113,17 @@ class WebSetup:
 
     def read(self, busy):
         """setup: None if the controller never answered. fresh: it is as of now."""
-        questions = [(Events.TOPIC_NO_ALCOHOL, "?", lambda text: text in ("0", "1"), Events.TOPIC_NO_ALCOHOL + "/return")]
+        questions = [(topic, "?", lambda text: text in ("0", "1"), topic + "/return") for topic in (Events.TOPIC_NO_ALCOHOL, Events.TOPIC_FLAGS)]
         if not busy:        # the controller answers only after the drink
             questions.append((TOPIC_SETUP, "true", lambda text: self._setup(text) is not None, TOPIC_SETUP + "/return"))
         answers = self._ask(*questions)
         if answers[0] is None:
             self.no_alcohol = None
-        fresh = len(answers) > 1 and answers[1] is not None
+        if answers[1] is None:
+            self.flags = None
+        fresh = len(answers) > 2 and answers[2] is not None
         if fresh:
-            self.setup = self._setup(answers[1])
+            self.setup = self._setup(answers[2])
         return {"setup": self.setup, "fresh": fresh, "switches": self.switches()}
 
     # -------------------------------------------------------------- change --
@@ -132,11 +137,12 @@ class WebSetup:
         with self._orders:
             if name in ORDERS:
                 return self._order(name, args, busy)
-            if name in ("alcohol", "glass_check", "bottle_lock") and type(args.get("on")) is not bool:
+            if name in ("alcohol", "flags", "glass_check", "bottle_lock") and type(args.get("on")) is not bool:
                 return self._no("an oder aus?")
-            if name == "alcohol":
-                want = "0" if args["on"] else "1"
-                answer = self._ask((Events.TOPIC_NO_ALCOHOL, want, lambda text: text == want, Events.TOPIC_NO_ALCOHOL + "/return"))
+            if name in ("alcohol", "flags"):        # the display keeps a lock of alcohol, so "on" is 0 there
+                topic = Events.TOPIC_FLAGS if name == "flags" else Events.TOPIC_NO_ALCOHOL
+                want = "1" if args["on"] == (name == "flags") else "0"
+                answer = self._ask((topic, want, lambda text: text == want, topic + "/return"))
                 return ({"ok": True}, 200) if answer[0] else self._no(NO_DISPLAY, 504)
             if name == "theme":
                 if args.get("theme") not in THEMES:
