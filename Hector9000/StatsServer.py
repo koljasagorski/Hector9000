@@ -15,7 +15,7 @@
 #     /admin               admin dashboard (HTTP Basic login, user "admin")
 #     /api/admin/...       admin API (overview, actions, CSV export)
 #     /healthz             "ok" for monitoring
-#     /api/film, /film.mp4 the film for one drink, only for the display of this machine, see utils/Film.py
+#     /api/film, /film.mp4 the film for "Don Hector", only for the display of this machine, see utils/Film.py
 #
 #   Environment (all optional):
 #     HECTOR_STATE_DIR        where stats.db and admin_password live (default: .)

@@ -200,7 +200,7 @@ window.HectorSetup = function (ui) {
                     onclick: function () { if (o[0] !== now) pick(o[0]); } });
             }))]);
     }
-    // the display plays it before it orders a "Don Hector", and the bell rings along
+    // the display plays it when somebody taps on "Don Hector", and the bell rings along
     var sending = false;
     function sendFilm(file) {
         if (!file || sending) return;
@@ -225,7 +225,7 @@ window.HectorSetup = function (ui) {
             h("div", { class: "switch" }, [h("h3", { text: "Glocke zum Film: " + (ms ? Math.abs(ms) + " ms " + (ms < 0 ? "früher" : "später") : "genau wie berechnet") }),
                 h("div", { class: "actions" }, [move(-100), move(-20), move(20), move(100)])]),
             f.size ? h("div", { class: "actions" }, ui.danger("Film löschen", "film_delete", {}, "small danger")) : null,
-            h("p", { class: "note", text: "Der Film liegt nur auf dieser Maschine. Ohne Film wird der Drink einfach gleich gemixt." })]);
+            h("p", { class: "note", text: "Der Film liegt nur auf dieser Maschine. Ohne Film steht „Don Hector“ nicht im Menü. Gemixt wird dabei nichts." })]);
     }
     function switches() {
         var s = sw(), alcohol = s.no_alcohol === null ? null : !s.no_alcohol;

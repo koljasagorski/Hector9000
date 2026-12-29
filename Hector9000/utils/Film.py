@@ -1,6 +1,6 @@
 # -*- coding: utf8 -*-
 ##
-#   Film.py       The film that the display plays for one drink (js/film.js of the WebUI)
+#   Film.py       The film behind the button "Don Hector" on the display (js/film.js of the WebUI)
 #
 #   The file is not in the repository: somebody uploads it on /admin and it stays on this machine, next to
 #   stats.db. Only the display of this machine gets it back, the network does not.

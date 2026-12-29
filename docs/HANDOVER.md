@@ -247,11 +247,11 @@ Angeschlossen: 1 Grenadine, 2 Rum, 3 Wodka, 4 Gin, 5 Tequila, 7 Zitronensaft, 8 
 Leer heißt `Code = ''` in `h9k.db`/`Servos`; die Zeile muss bleiben, denn der Listenplatz ist die Ventilnummer. In `conf/drinks.py` darf ein Name mehrfach
 stehen: Es gilt das erste Rezept, dessen Zutaten alle angeschlossen sind. So kommen die Originale (Ginger Beer, Limette, Ananas) von selbst zurück, sobald
 sie wieder angeschlossen sind. Jeder Name behält seine Nummer, auch wenn andere Drinks mit ihrer Flasche von der Karte gehen.
-Ohne Zitronensaft und mit Ananassaft gibt es alle 15 Drinks weiter (`Kyjiw Mule`, `Gin and Sin`, `Margarita` und `Don Hector` haben dafür ein eigenes Rezept).
+Ohne Zitronensaft und mit Ananassaft gibt es alle 14 Drinks weiter (`Kyjiw Mule` und `Gin and Sin` haben dafür ein eigenes Rezept).
 
 ### Film zum „Don Hector" (`bell_stroke`)
 
-Vor der Bestellung spielt das Display einen Film und sagt jeden Glockenschlag kurz vorher an (`Hector9000/bell_stroke`, `{"in", "next"}` in ms, nie retained).
+„Don Hector" ist kein Drink, nur ein Knopf im Menü der Oberfläche: Das Display spielt einen Film und sagt jeden Glockenschlag kurz vorher an (`Hector9000/bell_stroke`, `{"in", "next"}` in ms, nie retained).
 `HectorServer` nimmt das selbst an und schlägt in einem eigenen Thread, damit der Abbruch frei bleibt; während der Dienst sonst etwas tut, wird nicht geschlagen.
 Der Film liegt **nicht im Repo** (öffentlich, fremdes Material): `/admin` → Einstellungen hochladen, er steht dann als `film.mp4` neben `stats.db` und geht nur an das
 Display derselben Maschine. Dort lässt sich die Glocke auch in ms verschieben. `FINGER_STEPS_S` (Tempo des Servos) ist aus `ping()` abgeleitet, nicht gemessen.
