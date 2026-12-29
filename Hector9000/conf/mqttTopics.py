@@ -17,6 +17,10 @@ class APITopics:
     get_own_drinks = "get_own_drinks"       # drinks made on the display, the bottles and limits for the editor
     save_own_drink = "save_own_drink"       # {"name", "ingredients": [{"code", "ml"}]}, with "id": change it
     delete_own_drink = "delete_own_drink"   # {"id"}
+    get_setup = "get_setup"                 # for the web interface: positions, all ingredients, all drinks, limits
+    set_hidden = "set_hidden"               # {"id": drink, "hidden": true or false}: take it off the menu or back
+    save_ingredient = "save_ingredient"     # {"name", "alcohol"}: something new that can be connected
+    delete_ingredient = "delete_ingredient"     # {"code"}, only what was made with save_ingredient
     set_no_alcohol = "set_no_alcohol"   # "1", "0" or "?": for the display (its lock of alcohol), it answers on /return
     bottle_refilled = "bottle_refilled"   # code of the ingredient: the empty bottle was changed
     bottle_lock = "bottle_lock"           # {"code", "locked": true or false}: no drinks with this bottle, it is not empty

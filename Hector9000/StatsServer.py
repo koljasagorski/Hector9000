@@ -70,6 +70,7 @@ from Hector9000.utils.Schedule import URL as SCHEDULE_URL, Schedule  # noqa: E40
 from Hector9000.utils.StatsRecorder import STALE_DOSE_S, StatsRecorder  # noqa: E402
 from Hector9000.utils.StatsShare import StatsShare, cell  # noqa: E402
 from Hector9000.utils.StatsStore import StatsStore  # noqa: E402
+from Hector9000.utils.WebSetup import ACTIONS as SETUP_ACTIONS, WebSetup  # noqa: E402
 from Hector9000.utils.Watchdog import PROCESS_GRACE_S, Watchdog  # noqa: E402
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -116,6 +117,7 @@ MQTT_ACTIONS = {
     "close_valves": ("Hector9000/closeAllValves", "true", False),
     "update": ("Hector9000/system/update", "true", False),
     "bell": ("Hector9000/ring", "manual", False),
+    "abort": ("Hector9000/abort", "1", False),
 }
 TOPIC_SET_SERVICE = "Hector9000/set_service"
 TOPIC_SET_TIME = "Hector9000/system/setTime"
@@ -237,6 +239,7 @@ class StatsApp:
         self.talks = {}                       # last Events.TOPIC_TALKS
         self.answers = {}                     # topic in ANSWERS -> last answer (text), for utils/MatrixBot.py
         self.chat_text = None                 # (text, until) of !text
+        self.setup = WebSetup(self)
         self._cup = {"last": float("-inf"), "told": float("-inf"), "missed": 0}
 
     # ------------------------------------------------------------- auth ---
@@ -344,6 +347,10 @@ class StatsApp:
 
     def on_mqtt(self, topic, payload, now, retained=False):
         """One message from the broker. Never raises: that would end the MQTT thread."""
+        try:
+            self.setup.on_mqtt(topic, payload, retained)
+        except Exception as e:
+            log("setup failed: %r" % e)
         if topic == Events.TOPIC_GET_STATS:
             if retained:
                 return
@@ -538,10 +545,11 @@ class StatsApp:
             "inventory": self._report(now),
             "stock_history": self.inventory.history(),
             "samples": samples,
+            "switches": self.setup.switches(),
             "notifier": self.notifier.status(),
             "notify_config": self.notify_config(),
             "messages": self.recorder.messages,
-            "actions": sorted(list(MQTT_ACTIONS) + [
+            "actions": sorted(list(MQTT_ACTIONS) + list(SETUP_ACTIONS) + [
                 "led_mode", "service", "fault", "refill", "set_bottle", "stock", "ack_errors", "test_notification", "set_time",
                 "save_notify", "reset_notify", "join_matrix"]),
         }
@@ -553,6 +561,13 @@ class StatsApp:
         busy = self.recorder.live.get("state") == "dosing"
         if name in BUSY_BLOCKS and busy:
             return self._json({"ok": False, "error": "Es wird gerade ein Drink zubereitet."}, 409)
+        if name == "abort" and not busy:        # an abort without a drink could stop the next one
+            return self._json({"ok": False, "error": "Es wird gerade kein Drink gemacht."}, 409)
+        if name in SETUP_ACTIONS:
+            answer, status = self.setup.action(name, args, busy)
+            if answer["ok"]:
+                self.store.add_event(now, source, "%s %s" % (name, self.setup.detail(args)))
+            return self._json(answer, status)
         if name in MQTT_ACTIONS:
             topic, payload, retained = MQTT_ACTIONS[name]
             self.publish(topic, payload, retained)
@@ -742,6 +757,8 @@ class StatsApp:
                 return self._text("ok")
             if path == "/api/admin/overview":
                 return self._json(self.overview())
+            if path == "/api/admin/setup":
+                return self._json(self.setup.read(self.recorder.live.get("state") == "dosing"))
             if path == "/api/admin/export":
                 return self.export_csv((query.get("table") or [""])[0])
             return self._text("not found", 404)

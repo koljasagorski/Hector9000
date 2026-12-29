@@ -1113,3 +1113,71 @@ def test_nonsense_is_no_fault(controller, stored, payload):
     assert controller.fault is None and not stored
     stored["fault"] = "nonsense"
     assert controller._load_fault() is None
+
+
+# -------------------------------------------------------- the web interface --
+def setup_of(c):
+    return send(c, "get_setup", "true")
+
+
+@pytest.fixture
+def web(own):
+    codes = set(drinks.ingredients)
+    here = list(drinks.available_ingredients)
+    yield own
+    drinks.hidden = set()
+    for code in set(drinks.ingredients) - codes:
+        del drinks.ingredients[code]
+    drinks.set_positions(here)
+    drinks.set_alcohol({})
+
+
+def test_a_hidden_drink_is_not_on_the_menu_and_cannot_be_ordered(web):
+    drink = setup_of(web)["drinks"][0]
+    assert not drink["hidden"] and drink["id"] in listed(web)
+    assert send(web, "set_hidden", {"id": drink["id"], "hidden": True})["ok"]
+    assert drink["id"] not in listed(web)
+    assert web.client.events("Hector9000/get_drinks/return")[-1]["drinks"][0]["id"] != drink["id"]
+    assert setup_of(web)["drinks"][0]["hidden"]
+    assert web._load_hidden() == {drink["name"]}              # after a restart as well
+    msg = Msg("Hector9000/doseDrink", str(drink["id"]).encode())
+    web._do_dose_drink(msg)
+    assert web.client.events("Hector9000/event/step")[-1]["status"] == "aborted"
+    assert not web.client.events("Hector9000/event/dose")
+    assert send(web, "set_hidden", {"id": drink["id"], "hidden": False})["ok"]
+    assert drink["id"] in listed(web)
+
+
+def test_the_last_drink_cannot_be_hidden(web):
+    answers = [send(web, "set_hidden", {"id": d["id"], "hidden": True}) for d in setup_of(web)["drinks"]]
+    assert [a["ok"] for a in answers] == [True] * (len(answers) - 1) + [False] and answers[-1]["reason"] == "last"
+    assert len(listed(web)) == 1
+
+
+@pytest.mark.parametrize("order", [{"id": 99999, "hidden": True}, {"id": 1, "hidden": 1}, {"id": [], "hidden": True}, [], {}])
+def test_a_broken_order_hides_nothing(web, order):
+    assert not send(web, "set_hidden", order)["ok"] and not drinks.hidden
+
+
+def test_a_new_ingredient_can_be_connected_and_mixed(web):
+    made = send(web, "save_ingredient", {"name": "Kirschsaft", "alcohol": False})
+    assert made["ok"] and send(web, "save_ingredient", {"name": "Kirschsaft", "alcohol": False}) == made      # sent twice
+    code = made["code"]
+    assert send(web, "save_ingredient", {"name": "VODKA", "alcohol": True})["reason"] == "taken"
+    assert web.db.get_AllIngredientsAsDict()[code] == ("Kirschsaft", False)
+    send(web, "set_position", {"position": 6, "code": code})
+    assert setup_of(web)["positions"][5] == {"position": 6, "code": code}
+    drink = send(web, "save_own_drink", {"name": "Kirsch pur", "ingredients": [{"code": code, "ml": 100}]})
+    assert drink["ok"] and listed(web)[drink["id"]]["ingredients"][0]["name"] == "Kirschsaft"
+    assert send(web, "delete_ingredient", {"code": code})["reason"] == "used"
+    send(web, "set_position", {"position": 6, "code": ""})
+    mine = [d for d in setup_of(web)["drinks"] if d["id"] == drink["id"]]
+    assert len(mine) == 1 and not mine[0]["available"]
+    assert send(web, "delete_ingredient", {"code": code})["reason"] == "used"      # still in the drink
+    send(web, "delete_own_drink", {"id": drink["id"]})
+    assert send(web, "delete_ingredient", {"code": code})["ok"] and code not in drinks.ingredients
+    assert send(web, "save_ingredient", {"name": "Neu", "alcohol": True})["code"] != code     # never used again
+
+
+def test_the_ingredients_of_hector_cannot_be_deleted(web):
+    assert not send(web, "delete_ingredient", {"code": "mango"})["ok"] and "mango" in drinks.ingredients

@@ -188,3 +188,33 @@ footer { opacity: .7; font-size: 12px; padding-top: 10px; }
     .hbar { grid-template-columns: minmax(70px, 38%) 1fr auto; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ---- admin: settings, for fingers on a phone and on a large touch display ---- */
+.btn, button, select, input { touch-action: manipulation; }
+.wrap.wide { max-width: 1900px; }
+.wrap.wide input[type=text], .wrap.wide input[type=number], .wrap.wide input[type=password], .wrap.wide select { font-size: 16px; }   /* iOS zooms in below 16px */
+.item { border: 3px solid var(--muted); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.item.off { border-style: dashed; }
+.item.off .what { opacity: .6; }
+.item h3 { margin: 0; font-size: 26px; }
+.item .actions { margin-top: auto; }
+.items { grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); }
+.item select { width: 100%; }
+.amount { display: grid; grid-template-columns: 1fr auto 5.5em auto; gap: 8px; align-items: center; padding: 4px 0; }
+.amount b { text-align: center; font-size: 18px; }
+.amount.in span { font-weight: 700; }
+.amount .btn { width: 56px; font-size: 30px; }
+.switch { padding: 12px 0; border-bottom: 1px solid color-mix(in srgb, var(--fg) 25%, transparent); display: grid; gap: 8px; }
+.switch:last-child { border-bottom: 0; }
+.switch h3 { margin: 0; }
+@media (pointer: coarse) {
+    .wrap.wide .btn { min-height: 48px; }
+    .wrap.wide select, .wrap.wide input[type=text], .wrap.wide input[type=number], .wrap.wide input[type=password] { min-height: 48px; }
+}
+@media (pointer: coarse) and (min-width: 1200px) {
+    .wrap.wide { font-size: 17px; }
+    .wrap.wide table.t { font-size: 16px; }
+    .wrap.wide .btn { min-height: 56px; font-size: 26px; padding: 6px 20px; }
+    .wrap.wide .note { font-size: 15px; }
+}
+@media (max-width: 560px) { nav.tabs { gap: 6px; } nav.tabs .btn { font-size: 19px; padding: 2px 9px; } }

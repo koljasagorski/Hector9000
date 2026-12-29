@@ -910,3 +910,14 @@ def test_the_error_entry_of_out_of_order_does_not_reach_the_chat_twice(tmp_path)
         app.on_mqtt(Events.TOPIC_ERROR, Events.error_event("controller", text, "critical").encode(), app.clock())
     assert [i["text"] for i in app.notifier.queue if "x" in i["text"][-3:]] == [] and len(app.notifier.queue) == 1
     assert len([e for e in app.store.recent_errors(100) if e["message"].startswith(Events.OUT_OF_ORDER)]) == 1
+
+
+def test_the_setup_needs_the_password_and_an_abort_needs_a_drink(app):
+    app.setup.wait_s = 0.01
+    assert app.route("GET", "/api/admin/setup", {}, b"", "10.0.0.9")[0] == 401
+    status, _, body = app.route("GET", "/api/admin/setup", {"Authorization": "Basic " + base64.b64encode(b"admin:s3cret").decode()}, b"", "10.0.0.9")
+    assert status == 200 and json.loads(body)["setup"] is None
+    app.published.clear()
+    assert app.action("abort", {})[0] == 409 and not app.published
+    assert app.action("theme", {"theme": "pink"})[0] == 200
+    assert app.published == [("Hector9000/LEDStrip/theme", "pink", True)]

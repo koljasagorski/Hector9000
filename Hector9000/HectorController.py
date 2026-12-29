@@ -7,7 +7,7 @@ from Hector9000.conf import database as db
 from Hector9000.conf import HectorConfig
 from Hector9000.utils import HectorSystem
 from Hector9000.utils import Events
-from Hector9000.utils.DrinkNames import by_new_name
+from Hector9000.utils.DrinkNames import by_new_name, drink_name
 import webcolors
 import paho.mqtt.client as mqtt
 import time
@@ -118,13 +118,18 @@ class HectorController:
         self.alcohol = self._load_alcohol()
         drinks.set_alcohol(self.alcohol)
         drinks.set_own(self._load_own()["drinks"])
+        drinks.hidden = self._load_hidden()
         self.system = HectorSystem.HectorSystem(
             commands=HectorConfig.config.get("system"), log=debug)
 
     # todo: When drinks are impl in DB this has to be refactored
     def available_drinks_as_JSON(self):
+        return json.dumps({"drinks": HectorController._describe(drinks.on_menu())})
+
+    @staticmethod
+    def _describe(numbered):
         datalist = []
-        for idOfDrink, drinkitem in drinks.on_menu():
+        for idOfDrink, drinkitem in numbered:
             own = "id" in drinkitem         # made on the display
             data = {
                 "name": drinkitem["name"],
@@ -139,7 +144,7 @@ class HectorController:
             if own:
                 data["own"] = True
             datalist.append(data)
-        return json.dumps({"drinks": datalist})
+        return datalist
 
     # todo: give all Infos for stearing or ....
     def _get_drink_as_JSON(self, msg):
@@ -483,6 +488,127 @@ class HectorController:
                        "min_ml": drinks.OWN_ML[0], "max_ml": drinks.OWN_ML[1], "alcohol_ml": drinks.ALCOHOL_ML[1]}},
             ensure_ascii=False, separators=(",", ":")))
 
+    # ------------------------------------------------- for the web interface --
+    INGREDIENT_CODE = "eigene-"     # codes of the ingredients that the team made begin with this
+    INGREDIENTS_MAX = 100
+
+    def _load_hidden(self):
+        try:
+            stored = json.loads(self.db.load_Setting("hidden_drinks", "[]"))
+            return {drink_name(key) if isinstance(key, str) else key for key in stored if type(key) in (str, int)}
+        except Exception as e:
+            warning("hidden drinks not loaded: %s" % e)
+            return set()
+
+    def _do_get_setup(self, msg):
+        """Everything at once: also free positions, hidden drinks and own drinks that miss a bottle."""
+        numbered = drinks.possible()
+        there = {number for number, _ in numbered}
+        numbered += [(d["id"], d) for d in drinks.own_drinks if d["id"] not in there]
+        listed = self._describe(numbered)
+        for data, (number, drink) in zip(listed, numbered):
+            data["hidden"] = drinks.hidden_key(drink) in drinks.hidden
+            data["available"] = number in there
+        self.client.publish(self.get_returnTopic(msg.topic), json.dumps({
+            "positions": [{"position": p, "code": code} for p, code in enumerate(drinks.available_ingredients, 1)],
+            "ingredients": [{"code": code, "name": value[0], "alcohol": bool(value[1]), "custom": code.startswith(self.INGREDIENT_CODE)}
+                            for code, value in drinks.ingredients.items()],
+            "drinks": listed,
+            "limits": {"drinks": drinks.OWN_MAX, "name": drinks.OWN_NAME, "ingredients": drinks.OWN_INGREDIENTS,
+                       "min_ml": drinks.OWN_ML[0], "max_ml": drinks.OWN_ML[1], "spirit_ml": drinks.ALCOHOL_ML}},
+            ensure_ascii=False, separators=(",", ":")))
+
+    def _menu_changed(self):
+        self._publish_bottles()
+        self.client.publish(self.TopicPrefix + mqttTopics.APITopics.get_drinks + "/return",
+                            self.available_drinks_as_JSON())
+
+    def _do_set_hidden(self, msg):
+        number, reason = None, "invalid"
+        try:
+            data = self._own_payload(msg)
+            number, hide = data.get("id"), data.get("hidden")
+            drink = dict([(d["id"], d) for d in drinks.own_drinks] + drinks.possible()).get(number)
+            if drink and type(hide) is bool:
+                reason = self._hide(drink, hide)
+        except (ValueError, TypeError, AttributeError) as e:
+            warning("set_hidden not understood: %s" % e)
+        self._answer_own(msg, number, reason)
+
+    def _hide(self, drink, hide):
+        """None, or why not. One drink always stays: an empty menu looks broken, also to deploy/hector-update."""
+        key = drinks.hidden_key(drink)
+        hidden = drinks.hidden | {key} if hide else drinks.hidden - {key}
+        if hide and all(drinks.hidden_key(d) in hidden for _, d in drinks.possible()):
+            return "last"
+        return self._save_hidden(hidden)
+
+    def _save_hidden(self, hidden):
+        try:
+            self.db.save_Setting("hidden_drinks", json.dumps(sorted(hidden, key=str)))
+        except Exception as e:
+            self.report_error("controller", "Ausgeblendete Cocktails nicht gespeichert: %s" % e)
+            return "storage"
+        drinks.hidden = hidden
+        self._menu_changed()
+        return None
+
+    def _do_save_ingredient(self, msg):
+        code, reason = None, "invalid"
+        try:
+            data = self._own_payload(msg)
+            name, alcohol = drinks.own_name(data.get("name")), data.get("alcohol")
+            if name and type(alcohol) is bool:
+                code, reason = self._keep_ingredient(name, alcohol)
+        except (ValueError, TypeError, AttributeError) as e:
+            warning("save_ingredient not understood: %s" % e)
+        self._answer_ingredient(msg, code, reason)
+
+    def _keep_ingredient(self, name, alcohol):
+        """(code, None) or (code, why not)."""
+        for code, value in drinks.ingredients.items():
+            if value[0].casefold() == name.casefold():      # sent twice is fine
+                same = code.startswith(self.INGREDIENT_CODE) and bool(value[1]) == alcohol
+                return code, None if same else "taken"
+        if len(drinks.ingredients) >= self.INGREDIENTS_MAX:
+            return None, "full"
+        try:
+            # a number is never used again: the statistics and the stock know the ingredients by their codes
+            number = int(self.db.load_Setting("next_ingredient", "1"))
+            self.db.save_Setting("next_ingredient", str(number + 1))
+            code = "%s%d" % (self.INGREDIENT_CODE, number)
+            self.db.add_Ingredient(code, name, int(alcohol))
+        except Exception as e:
+            self.report_error("controller", "Zutat nicht gespeichert: %s" % e)
+            return None, "storage"
+        drinks.ingredients[code] = (name, alcohol)
+        return code, None
+
+    def _do_delete_ingredient(self, msg):
+        code, reason = None, "invalid"
+        try:
+            code = self._own_payload(msg).get("code")
+            if isinstance(code, str) and code.startswith(self.INGREDIENT_CODE):
+                reason = self._drop_ingredient(code)
+        except (ValueError, AttributeError) as e:
+            warning("delete_ingredient not understood: %s" % e)
+        self._answer_ingredient(msg, code, reason)
+
+    def _drop_ingredient(self, code):
+        if code in drinks.available_ingredients or any(step[1] == code for d in drinks.own_drinks for step in d["recipe"]):
+            return "used"
+        try:
+            self.db.delete_Ingredient(code)
+        except Exception as e:
+            self.report_error("controller", "Zutat nicht gelöscht: %s" % e)
+            return "storage"
+        drinks.ingredients.pop(code, None)
+        return None
+
+    def _answer_ingredient(self, msg, code, reason):
+        self.client.publish(self.get_returnTopic(msg.topic), json.dumps(
+            {"ok": reason is None, "code": code if isinstance(code, str) else None, "reason": reason}), qos=1)
+
     def _own_payload(self, msg):
         data = json.loads(msg.payload.decode("utf-8"))
         if getattr(msg, "retain", False) or not isinstance(data, dict):
@@ -664,6 +790,11 @@ class HectorController:
         if drink and any(step[0] == "ingr" and step[1] in self.locked for step in drink["recipe"]):
             warning("ignored doseDrink: a bottle for %s is locked" % drink["name"])     # a display with an old list
             self._publish_event(Events.TOPIC_STEP, Events.step_event("end", drinkid, drink["name"], 0, status="aborted"))
+            return
+        if not drink and any(number == drinkid for number, _ in drinks.possible()):
+            warning("ignored doseDrink: number %d is hidden" % drinkid)
+            self._publish_event(Events.TOPIC_STEP, Events.step_event(
+                "end", drinkid, drinks.by_number(drinkid, drinks.possible())["name"], 0, status="aborted"))
             return
         started = time.time()
         failed = []
@@ -974,6 +1105,14 @@ class HectorController:
                 self._do_save_own_drink(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.delete_own_drink:
                 self._do_delete_own_drink(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_setup:
+                self._do_get_setup(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.set_hidden:
+                self._do_set_hidden(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.save_ingredient:
+                self._do_save_ingredient(msg)
+            elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.delete_ingredient:
+                self._do_delete_ingredient(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_servo:
                 self._do_get_servo(msg)
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.get_allservos:

@@ -123,8 +123,17 @@ Bei sehr vielen Getränken wird die Statistik seltener neu berechnet (höchstens
 
 ## Admin-Dashboard
 
-Reiter: Übersicht, Fehler, Flaschen, Aktionen, **Chat** (Matrix-Bot einrichten, testen, Status), System, Verlauf. Aktionen: Neustart, Kiosk beenden,
-Reinigen, Trocknen, Ventile öffnen/schließen, LED-Modus, Flasche aufgefüllt/Kapazität,
+Reiter: Übersicht, **Getränke**, **Flaschen**, Bestand & Einkauf, **Einstellungen**, Aktionen, Fehler, **Chat** (Matrix-Bot einrichten, testen, Status), System, Verlauf.
+
+**Getränke, Flaschen, Einstellungen** sind dieselben wie im Menü des Displays (`utils/WebSetup.py`, `web/setup.js`). Hier wird nichts
+gespeichert: Rezepte, Flaschen und Schalter hat der Controller, Alkoholsperre und Farben das Display. Jede Änderung geht per MQTT dorthin,
+„Erledigt“ heißt, dass sie bestätigt wurde. Alles auf einmal liefert `Hector9000/get_setup` (über `GET /api/admin/setup`). Nur im Web: Cocktails
+ausblenden (`set_hidden`, einer bleibt immer sichtbar) und neue Zutaten anlegen (`save_ingredient`, `delete_ingredient`). Während eines Drinks
+antwortet der Controller nicht: Rezepte und Belegung sind dann gesperrt, Schalter gelten danach. Waage eichen und einzelne Pumpen gibt es
+absichtlich nur am Display, weil jemand davorstehen muss.
+
+Aktionen: Neustart, Kiosk beenden, Update, Glocke, Drink abbrechen,
+Reinigen, Trocknen, Ventile öffnen/schließen, Flasche aufgefüllt/Kapazität,
 Fehler quittieren, Matrix-Einstellungen speichern/löschen, Raum beitreten, Test-Nachricht an den Chat und **Uhr stellen** (der Pi hat keine Echtzeituhr;
 ohne Netz geht die Uhr falsch). Gefährliches (Neustart, Reinigen, …) braucht einen Doppeltipp und
 wird **während einer Dosierung abgelehnt** (Ventile schließen geht immer).
