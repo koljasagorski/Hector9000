@@ -90,6 +90,9 @@ ANSWERS = tuple(t + "/return" for t in (Events.TOPIC_NO_ALCOHOL, Events.TOPIC_OP
 MAX_ANSWER = 100000                     # characters: the list of the drinks is long
 FAULT_MESSAGES_H = 12                   # "out of order" and "back in service" in the chat, per hour
 BOTTLE_MESSAGES_H = 24                  # "is empty" and "is back" in the chat, per hour (12 bottles, both)
+DONATIONS_EVERY = 25                    # drinks: so often the chat is asked to empty the donation box
+DONATIONS_TEXT = "Bitte leere meine Spendenkasse."
+DONATIONS_GAP_S = 600                   # drinks come from MQTT, where anybody may invent some: not more often than this
 MQTT_CHECK_S = 300          # how often to look at what changes rarely: is the MQTT broker reachable on
                             # the LAN address, which versions are installed, did a service crash
 MAX_CONNECTIONS = 32         # simultaneous HTTP requests, more get a 503
@@ -246,6 +249,7 @@ class StatsApp:
         self.notice = None                    # Events.clean_notice() while the display shows "technical maintenance"
         self.setup = WebSetup(self)
         self.film = Film(state_dir)
+        self._donations = {"seen": None, "told": float("-inf")}
         self._cup = {"last": float("-inf"), "told": float("-inf"), "missed": 0}
 
     # ------------------------------------------------------------- auth ---
@@ -515,6 +519,24 @@ class StatsApp:
                                 "auf „Ja, weiter“.%s" % (str(step.get("drink") or "einem Drink")[:60], more),
                                 key="cup:%d" % now, source="cup", untrusted=True):
             cup["told"], cup["missed"] = now, 0
+
+    def donations_tick(self, now):
+        """Ask the chat to empty the donation box whenever the number of all drinks ever served passes a multiple
+        of DONATIONS_EVERY. What was told is stored, so a restart neither forgets nor repeats it."""
+        state = self.store.dose_state()[0]
+        if state == self._donations["seen"]:
+            return
+        self._donations["seen"] = state
+        rounds = self.store.served_count() // DONATIONS_EVERY
+        told = self.store.get_meta("told_donations")
+        if told is not None and rounds > int(told):
+            if not self.notifier.enabled or 0 <= now - self._donations["told"] < DONATIONS_GAP_S:
+                return                        # stays open until the next drink
+            self._donations["told"] = now
+            self.store.set_meta("told_donations", rounds)      # first: better lost than twice
+            self.notifier.announce(DONATIONS_TEXT)
+        elif told is None or rounds < int(told):               # first start with this function, or new statistics
+            self.store.set_meta("told_donations", rounds)
 
     def show_text(self, text, now, seconds=0):
         """A line for the idle screen of the display, None takes it away."""
@@ -1119,6 +1141,7 @@ def upkeep(app):
         try:
             app.recorder.tick(now)
             app.text_tick(now)
+            app.donations_tick(now)
             if now - last_sample >= 60 or not last_sample:
                 last_sample = now
                 app.sample_health(now)

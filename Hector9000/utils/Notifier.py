@@ -272,10 +272,20 @@ class Notifier:
         self._wake.set()
         return True
 
-    def _enqueue(self, level, message, source, now, recovery=False):
+    def announce(self, message):
+        """A message in exactly these words: no icon or name in front, whatever the minimum level is.
+        Returns True if it will be sent."""
+        if not self.backends:
+            return False
+        with self._lock:
+            self._enqueue("info", message, "", self.clock(), plain=True)
+        self._wake.set()
+        return True
+
+    def _enqueue(self, level, message, source, now, recovery=False, plain=False):
         icon = "✅" if recovery else ICONS[level]
         where = " (%s)" % source if source else ""
-        text = ("%s %s%s: %s" % (icon, self.host, where, message))[:MAX_TEXT]
+        text = (message if plain else "%s %s%s: %s" % (icon, self.host, where, message))[:MAX_TEXT]
         self._counter += 1
         item = {"text": text, "level": level, "created": now, "attempts": 0, "next": now,
                 "txn": "h9k-%d-%d" % (int(now * 1000), self._counter),

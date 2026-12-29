@@ -970,3 +970,77 @@ def test_the_film_is_kept_here_and_only_the_display_gets_it(tmp_path):
     assert a.film.save(io.BytesIO(b"\0\0\0\x18ftyp"), 500) and a.film.read() == MP4        # cut off: the old one stays
     assert a.film.save(io.BytesIO(b""), SS.Film.__init__.__globals__["MAX_BYTES"] + 1)
     assert a.action("film_delete", {})[0] == 200 and a.film.read() is None
+
+
+# ------------------------------------------------------------- donation box --
+def drinks(app, n, status="ok"):
+    """Drinks as the controller reports them, a minute apart. Returns what the chat was told."""
+    before = len(app.backend.sent)
+    for _ in range(n):
+        app.clock_obj.t += 60
+        now = app.clock()
+        app.on_mqtt("Hector9000/event/dose", json.dumps({"drink_id": 1, "drink": "Mule", "ts": now, "ingredients": [
+            {"code": "vodka", "name": "Vodka", "ml": 40, "alcohol": True}]}), now)
+        app.on_mqtt("Hector9000/event/dose_done", json.dumps({"drink_id": 1, "status": status, "ts": now}), now)
+        app.donations_tick(now)
+        app.notifier.process()
+    return app.backend.sent[before:]
+
+
+def test_every_25_drinks_the_chat_is_asked_to_empty_the_donation_box(app):
+    app.donations_tick(app.clock())
+    assert drinks(app, 24) == []
+    assert drinks(app, 5, "aborted") == drinks(app, 5, "failed") == []
+    assert drinks(app, 1, "partial") == ["Bitte leere meine Spendenkasse."]
+    assert drinks(app, 24) == []
+    assert drinks(app, 1) == ["Bitte leere meine Spendenkasse."]
+
+
+def restarted(app):
+    a = SS.StatsApp(app.store, app.recorder, app.notifier, app.publish, "s3cret", clock=app.clock)
+    a.backend, a.clock_obj = app.backend, app.clock_obj
+    return a
+
+
+def test_a_restart_neither_forgets_nor_repeats_the_donation_box(app):
+    app.donations_tick(app.clock())
+    drinks(app, 20)
+    app = restarted(app)
+    app.donations_tick(app.clock())
+    assert len(drinks(app, 5)) == 1
+    app = restarted(app)
+    app.donations_tick(app.clock())
+    app.notifier.process()
+    assert len(app.backend.sent) == 1 and drinks(app, 24) == [] and len(drinks(app, 1)) == 1
+
+
+def test_an_update_in_the_middle_of_the_congress_says_nothing_about_old_drinks(app):
+    for i in range(60):
+        app.store.finish_dose(app.store.start_dose(i, 1, "Mule", True), i, "ok")
+    app.donations_tick(app.clock())
+    assert drinks(app, 14) == [] and len(drinks(app, 1)) == 1
+
+
+def test_donation_box_waits_for_the_chat_and_ignores_the_minimum_level(app):
+    app.donations_tick(app.clock())
+    app.notifier.reconfigure([], "critical")
+    assert drinks(app, 26) == []
+    app.notifier.reconfigure([app.backend], "critical")
+    assert drinks(app, 1) == ["Bitte leere meine Spendenkasse."]
+
+
+def test_invented_drinks_cannot_flood_the_chat_with_the_donation_box(app):
+    app.donations_tick(app.clock())
+    for i in range(500):
+        app.store.finish_dose(app.store.start_dose(i, 1, "Mule", True), i, "ok")
+        app.donations_tick(app.clock())
+    app.notifier.process()
+    assert len(app.backend.sent) == 1
+
+
+def test_deleted_drinks_still_count_for_the_donation_box(app, monkeypatch):
+    monkeypatch.setattr("Hector9000.utils.StatsStore.MAX_DOSES", 10)
+    app.donations_tick(app.clock())
+    drinks(app, 24)
+    app.store.prune(app.clock())
+    assert app.store.served_count() == 24 and len(drinks(app, 1)) == 1
