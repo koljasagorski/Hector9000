@@ -141,6 +141,28 @@ Nov 2023 bis Mai 2033; eine beibehaltene/„retained“ Nachricht wird ignoriert
 (nie `127.0.0.1`) und zeigt im Reiter „System“, ob sie von außen erreichbar sind. Ist das der Fall, erscheint oben ein Banner.
 Normal ist „nur lokal“. Läuft der Dienst ohne Netzwerkadresse, steht dort „noch nicht geprüft“.
 
+## Bestand und Einkauf
+
+`utils/Inventory.py` rechnet im Statistikdienst, getrennt von der Dosierung: ein Fehler dort hält keinen Drink auf.
+Eingaben stehen in `stats.db` (Tabelle `stock_moves`), also außerhalb des Repositorys: sie überstehen Update und Neustart.
+
+* **Eingeben:** Admin-Dashboard, Reiter „Bestand & Einkauf“, im Matrix-Raum (nur Moderatoren, siehe [matrix.md](matrix.md))
+  oder über MQTT (`Hector9000/save_inventory`, Antwort auf `/return`; so macht es das Display).
+  Ist-Bestand (alles zusammen, auch offene Packungen an der Maschine), Nachkauf (kommt dazu), nur Preis, Rückgängig.
+* **Ausgeben:** derselbe Reiter (dort auch als CSV), `!einkauf` im Matrix-Raum, `Hector9000/get_inventory`.
+* **Verbrauch** ist, was die Waage beim Mixen misst, auch bei abgebrochenen Drinks. **Nicht** gezählt werden Pumpentest,
+  Reinigen, Trocknen und Verschüttetes: ab und zu nachzählen und als Ist-Bestand eintragen.
+* **Ein Tag** geht von 6 bis 6 Uhr, die Nacht gehört zum Abend davor. „Heute“ in den Euro-Beträgen ist wie in der übrigen
+  Statistik der Kalendertag.
+* **Schätzung für morgen:** der stärkste der letzten drei Tage (heute eingeschlossen). Eingekauft wird, was dafür und für den
+  Rest von heute fehlt, aufgerundet auf ganze Packungen.
+* **Warenwert:** gleitender Durchschnitt der Einkaufspreise. Was vor dem ersten Preis verbraucht wurde, zählt mit dem ersten Preis.
+  Ohne Preis wird nichts geschätzt, die Zutat steht unter „ohne Preis“.
+* **Erwartete Spenden:** ausgeschenkte Drinks mal Spendenvorschlag (4 € mit, 2 € ohne Alkohol), keine echten Einnahmen.
+* Preise und Bestand stehen nur im Admin-Bereich, am Display in den Einstellungen und im Matrix-Raum, nicht auf der
+  öffentlichen Statistik-Seite und nicht in der Nextcloud-Kopie.
+* „Aufgefüllt“ und `!voll` melden einen Flaschenwechsel an der Maschine. Das ist kein Einkauf und ändert den Bestand nicht.
+
 ## Sicherheit
 
 * **HTTP ist unverschlüsselt**, das Passwort geht im Klartext (Basic) durchs Netz. Nur in einem

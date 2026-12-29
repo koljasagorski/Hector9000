@@ -18,6 +18,7 @@
 #     Hector9000/event/talks       retained, from the statistics: next talks for the idle screen (utils/Schedule.py)
 #     Hector9000/event/chat_text   retained, from the statistics: a line a moderator wrote in the chat (see chat_text_event)
 #     Hector9000/get_stats         question of the display, answered on get_stats/return (see stats_answer)
+#     Hector9000/get_inventory     the same with what is in stock (utils/Inventory.py); save_inventory: an entry of the team
 #     Hector9000/event/error       something went wrong (source, message)
 #     Hector9000/event/doom        the Doom easter egg was closed (seconds)
 #     Hector9000/status/<service>  retained "online" / "offline" (last will)
@@ -41,6 +42,8 @@ TOPIC_FACTS = PREFIX + "event/facts"
 TOPIC_TALKS = PREFIX + "event/talks"
 TOPIC_CHAT_TEXT = PREFIX + "event/chat_text"
 TOPIC_GET_STATS = PREFIX + "get_stats"
+TOPIC_GET_INVENTORY = PREFIX + "get_inventory"
+TOPIC_SAVE_INVENTORY = PREFIX + "save_inventory"    # {"code", "kind", "packs", "pack_ml", "price", "ref"} or {"undo": code, "id"}
 # asked by the statistics (chat), answered on /return: by the display, the hardware and the controller
 TOPIC_NO_ALCOHOL = PREFIX + "set_no_alcohol"        # "1", "0" or "?": the display tells "1" or "0"
 TOPIC_SCALE = PREFIX + "Hardware/scale_readout"
@@ -183,8 +186,9 @@ def facts_event(stats):
                       ensure_ascii=False, separators=(",", ":"))
 
 
-def stats_answer(stats, top=5):
-    """What the display shows under settings, statistics, from StatsStore.public_stats()."""
+def stats_answer(stats, top=5, money=None):
+    """What the display shows under settings, statistics, from StatsStore.public_stats().
+    money: Inventory.money(), only for the team: neither the public page nor the shared copy has it."""
     recent, totals = stats["recent"], stats["totals"]
     best = stats["records"]["best_day"]
     return json.dumps({
@@ -194,6 +198,7 @@ def stats_answer(stats, top=5):
         "best_day": best and {"date": best["date"], "count": best["count"]},
         "drinks": [{"name": _text(d["name"], 100), "count": d["count"]} for d in stats["by_drink"][:top]],
         "ingredients": [{"name": _text(i["name"], 100), "ml": round(i["ml"])} for i in stats["by_ingredient"][:top]],
+        "money": money,
     }, ensure_ascii=False, separators=(",", ":"))
 
 
