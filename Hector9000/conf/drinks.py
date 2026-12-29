@@ -22,7 +22,8 @@
 #
 # The last six (Vodka Mate to Sunny Tonic) are there for the day a bottle is empty: none of them needs
 # grenadine, and orange juice only as one of several choices, because most of the others need these two.
-# Three of them are without alcohol. New drinks go to the end of the list, the numbers of the others stay.
+# Three of them are without alcohol. A bottle that is empty or locked crosses out the drinks whose recipe has it,
+# no other recipe is taken then: so not all of the three may have the same juice. New drinks go to the end of the list, the numbers of the others stay.
 #   Vodka Mate: like Tschunk; Gin Buck, TNT (tequila and tonic): Difford's, longer and weaker; the three without alcohol
 #   and everything with pineapple or orange juice instead of lime are estimated.
 import webcolors
@@ -325,15 +326,15 @@ drink_list = [
         "name": "Virgin Tschunk",       # without lime and lemon
         "color": "#FFE040",
         "recipe": [
-            ("ingr", "oj", 60),
-            ("ingr", "mate", 115)
-        ]
-    }, {
-        "name": "Virgin Tschunk",       # without orange juice as well
-        "color": "#FFE040",
-        "recipe": [
             ("ingr", "pine", 55),
             ("ingr", "mate", 120)
+        ]
+    }, {
+        "name": "Virgin Tschunk",       # without pineapple juice as well
+        "color": "#FFE040",
+        "recipe": [
+            ("ingr", "oj", 60),
+            ("ingr", "mate", 115)
         ]
     }, {
         "name": "Sunny Tonic",

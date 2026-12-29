@@ -61,10 +61,11 @@ def test_the_glass_stays_as_full_with_every_amount_of_alcohol():
 
 
 def test_one_empty_bottle_leaves_enough_to_choose_from():
+    """Empty or locked: the bottle stays connected, every drink whose recipe has it is crossed out."""
     for sour in ("lemon", "pine"):
         here = [sour if code == "lemon" else code for code in HERE]
         for empty in filter(None, here):
-            left = drinks.menu([code for code in here if code != empty])
+            left = [d for d in drinks.menu(here) if empty not in codes(d)]
             soft = [d["name"] for d in left if not drinks.alcoholic(d)]
             assert len(left) >= 10 and len(soft) >= 3, (sour, empty, len(left), soft)
 
