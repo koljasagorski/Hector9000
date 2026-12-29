@@ -12,6 +12,7 @@
 
 
 import json
+import queue
 import signal
 import sys
 import threading
@@ -35,6 +36,7 @@ else:
 
 MainTopic = "Hector9000/Hardware/"
 AbortTopic = "Hector9000/" + mqttTopics.APITopics.abort
+StrokeTopic = "Hector9000/" + mqttTopics.APITopics.bell_stroke
 PumpTopic = "Hector9000/" + mqttTopics.APITopics.pumpValve
 MQTTIP = "localhost"
 MQTTPORT = 1883
@@ -284,6 +286,54 @@ def do_ping(num, retract):
     last_ping = time.monotonic()
 
 
+# The bell in time with a film (WebUI, js/film.js). The display says shortly before when to hit, so neither its
+# network nor a look at the scale matters. A thread of its own: the live client must stay free for the abort.
+STROKE_AHEAD_S = 2      # further ahead than that is a mistake
+STROKE_LATE_S = 0.1     # better none than one that is out of time
+STROKE_REST_S = 2       # no more strokes (film skipped): the finger goes home
+strokes = queue.Queue(maxsize=10)
+working = threading.Event()     # the main client does something: arm, dose, cleaning, a ring
+
+
+def order_stroke(payload):
+    """Runs in the thread of the live client."""
+    try:
+        data = json.loads(payload.decode("utf-8"))
+        wait, following = float(data["in"]) / 1000, float(data["next"]) / 1000
+        if not (0 <= wait <= STROKE_AHEAD_S and 0 <= following <= 60):
+            raise ValueError("out of range")
+        strokes.put_nowait((time.monotonic() + wait, following))
+    except (ValueError, KeyError, TypeError, AttributeError, queue.Full) as e:
+        error("stroke ignored: %r" % e)
+
+
+def stroke_tick(out):
+    """Waits for one stroke and makes it. out: the finger is not at home. Returns that again.
+    Writes nothing into the log, like watch_glass()."""
+    global next_look
+    try:
+        hit, following = strokes.get(timeout=STROKE_REST_S)
+    except queue.Empty:
+        if out and not working.is_set():
+            hector.finger_rest()
+        return False
+    wait = hit - time.monotonic()
+    if working.is_set() or hector.open_valves or wait < -STROKE_LATE_S:
+        return out
+    next_look = max(next_look, time.monotonic() + GLASS_IDLE_S)     # it shakes the scale
+    hector.strike(max(0, wait), following)
+    return following > 0
+
+
+def stroke_loop():
+    out = False
+    while True:
+        try:
+            out = stroke_tick(out)
+        except Exception:
+            error(traceback.format_exc())
+
+
 def dry(pump):
     log("drying pump %d" % pump)
     try:
@@ -400,9 +450,11 @@ def restart_if_a_valve_is_stuck():
 
 def on_message(client, userdata, msg):
     global next_look
+    working.set()
     try:
         handle_message(client, msg)
     finally:
+        working.clear()
         next_look = max(next_look, time.monotonic() + GLASS_IDLE_S)
 
 
@@ -510,7 +562,7 @@ def on_subscribe(client, userdata, mid, granted_qos):
 
 
 def on_live_connect(client, userdata, flags, rc):
-    client.subscribe([(AbortTopic, 1), (PumpTopic, 1)])
+    client.subscribe([(AbortTopic, 1), (PumpTopic, 1), (StrokeTopic, 0)])
 
 
 def do_abort():
@@ -529,6 +581,8 @@ def on_live_message(client, userdata, msg):
         return
     if msg.topic == PumpTopic:
         order_pump(msg.payload)
+    elif msg.topic == StrokeTopic:
+        order_stroke(msg.payload)
     else:
         do_abort()
 
@@ -563,6 +617,7 @@ def main():
         do_reset()
         log("starting")
         start_live()
+        threading.Thread(target=stroke_loop, daemon=True).start()
         client = IdleClient(client_id="HectorServer")
         client.on_message = on_message
         client.on_connect = on_connect

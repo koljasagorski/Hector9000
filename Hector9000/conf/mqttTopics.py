@@ -28,6 +28,8 @@ class APITopics:
     light_on = "light_on"
     light_off = "light_off"
     ring = "ring"
+    bell_stroke = "bell_stroke"         # {"in", "next"} ms: one stroke in time with the film on the display;
+                                        # HectorServer takes it itself, never while it does something else
     doseDrink = "doseDrink"
     abort = "abort"                     # stop pouring at once, any payload, never retained
     pumpValve = "pumpValve"             # position 1..12: open it and pump (maintenance) until abort, at most

@@ -249,6 +249,13 @@ class HectorSimulator(api.HectorAPI):
     def ping(self, num, retract=True, cback=None):
         print("PING! " * num)
 
+    def strike(self, wait, following):
+        sleep(max(0, wait))
+        print("DING!")
+
+    def finger_rest(self):
+        pass
+
     def cleanAndExit(self):
         print("Cleaning...")
         print("Bye!")

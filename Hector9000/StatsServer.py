@@ -15,6 +15,7 @@
 #     /admin               admin dashboard (HTTP Basic login, user "admin")
 #     /api/admin/...       admin API (overview, actions, CSV export)
 #     /healthz             "ok" for monitoring
+#     /api/film, /film.mp4 the film for one drink, only for the display of this machine, see utils/Film.py
 #
 #   Environment (all optional):
 #     HECTOR_STATE_DIR        where stats.db and admin_password live (default: .)
@@ -64,6 +65,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from Hector9000.utils import Events, HectorSystem, Notifier, NotifySettings, SystemHealth  # noqa: E402
+from Hector9000.utils.Film import Film  # noqa: E402
 from Hector9000.utils.Inventory import Inventory, to_csv  # noqa: E402
 from Hector9000.utils.MatrixBot import MatrixBot  # noqa: E402
 from Hector9000.utils.Schedule import URL as SCHEDULE_URL, Schedule  # noqa: E402
@@ -92,6 +94,8 @@ MQTT_CHECK_S = 300          # how often to look at what changes rarely: is the M
                             # the LAN address, which versions are installed, did a service crash
 MAX_CONNECTIONS = 32         # simultaneous HTTP requests, more get a 503
 REQUEST_DEADLINE = 30        # seconds for one whole request, however slowly it is sent
+FILM_UPLOAD = "/api/admin/film"
+FILM_DEADLINE = 180          # ... and for this one: a film over a slow Wi-Fi
 MIN_PASSWORD_LENGTH = 12
 # "Set clock" is done by the controller (it may use sudo, this service may not): the range is
 # defined once in HectorSystem and matches deploy/sudoers.d/hector9000
@@ -240,6 +244,7 @@ class StatsApp:
         self.answers = {}                     # topic in ANSWERS -> last answer (text), for utils/MatrixBot.py
         self.chat_text = None                 # (text, until) of !text
         self.setup = WebSetup(self)
+        self.film = Film(state_dir)
         self._cup = {"last": float("-inf"), "told": float("-inf"), "missed": 0}
 
     # ------------------------------------------------------------- auth ---
@@ -546,12 +551,13 @@ class StatsApp:
             "stock_history": self.inventory.history(),
             "samples": samples,
             "switches": self.setup.switches(),
+            "film": self.film.info(),
             "notifier": self.notifier.status(),
             "notify_config": self.notify_config(),
             "messages": self.recorder.messages,
             "actions": sorted(list(MQTT_ACTIONS) + list(SETUP_ACTIONS) + [
                 "led_mode", "service", "fault", "refill", "set_bottle", "stock", "ack_errors", "test_notification", "set_time",
-                "save_notify", "reset_notify", "join_matrix"]),
+                "save_notify", "reset_notify", "join_matrix", "film_offset", "film_delete"]),
         }
 
     # ---------------------------------------------------------- actions ---
@@ -622,6 +628,14 @@ class StatsApp:
         if name == "test_notification":
             return self._json({"ok": self.notifier.test_message(),
                                "error": None if self.notifier.enabled else "Matrix ist nicht konfiguriert"})
+        if name == "film_offset":
+            if not self.film.set_offset(args.get("ms")):
+                return self._json({"ok": False, "error": "ungültiger Wert"}, 400)
+            return self._json({"ok": True})
+        if name == "film_delete":
+            self.film.delete()
+            self.store.add_event(now, source, "film_delete")
+            return self._json({"ok": True})
         if name == "set_time":
             return self._set_time(args, now)
         if name in ("save_notify", "reset_notify", "join_matrix"):
@@ -712,10 +726,11 @@ class StatsApp:
                           {"Content-Disposition": 'attachment; filename="hector-%s.csv"' % table})
 
     # ----------------------------------------------------------- routing --
-    def route(self, method, raw_path, headers, body=b"", ip="-"):
-        """Returns (status, headers, body bytes). Never raises."""
+    def route(self, method, raw_path, headers, body=b"", ip="-", upload=None):
+        """Returns (status, headers, body bytes). Never raises.
+        upload: (stream, length) instead of the body, read only after the login"""
         try:
-            status, hdrs, data = self._route(method, raw_path, headers, body, ip)
+            status, hdrs, data = self._route(method, raw_path, headers, body, ip, upload)
         except Exception as e:      # pragma: no cover - last line of defence
             log("request failed: %r" % e)
             status, hdrs, data = self._json({"error": "internal error"}, 500)
@@ -729,7 +744,7 @@ class StatsApp:
             "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
         return status, hdrs, data
 
-    def _route(self, method, raw_path, headers, body, ip):
+    def _route(self, method, raw_path, headers, body, ip, upload=None):
         parsed = urllib.parse.urlparse(raw_path)
         path, query = parsed.path, urllib.parse.parse_qs(parsed.query)
         if method not in ("GET", "POST"):
@@ -753,6 +768,13 @@ class StatsApp:
                 return self._static(path[len("/static/"):])
             if path == "/api/stats":
                 return self._json(self.public_stats())
+            if path in ("/api/film", "/film.mp4") and self._is_local(ip):
+                if path == "/api/film":     # the page of the display comes from another port
+                    status, hdrs, data = self._json(self.film.info())
+                    return status, dict(hdrs, **{"Access-Control-Allow-Origin": "*"}), data
+                data = self.film.read()
+                if data is not None:
+                    return 200, {"Content-Type": "video/mp4"}, data
             if path == "/healthz":
                 return self._text("ok")
             if path == "/api/admin/overview":
@@ -762,15 +784,22 @@ class StatsApp:
             if path == "/api/admin/export":
                 return self.export_csv((query.get("table") or [""])[0])
             return self._text("not found", 404)
-        # POST: only the admin action endpoint
-        if path != "/api/admin/action":
+        # POST: only the admin action endpoint and the film
+        if path not in ("/api/admin/action", FILM_UPLOAD):
             return self._text("not found", 404)
+        wanted = "video/mp4" if path == FILM_UPLOAD else "application/json"
         if headers.get("X-Hector-Admin") != "1" or \
-                "application/json" not in headers.get("Content-Type", ""):
+                wanted not in headers.get("Content-Type", ""):
             return self._text("forbidden", 403)
         origin, host = headers.get("Origin"), headers.get("Host", "")
         if origin and urllib.parse.urlparse(origin).netloc != host:
             return self._text("forbidden", 403)
+        if path == FILM_UPLOAD:
+            problem = self.film.save(*(upload or (io.BytesIO(body), len(body))))
+            if problem:
+                return self._json({"ok": False, "error": problem}, 400)
+            self.store.add_event(self.clock(), "admin", "film")
+            return self._json({"ok": True})
         if len(body) > MAX_BODY:
             return self._text("too large", 413)
         try:
@@ -895,7 +924,10 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
         # one request per connection (HTTP/1.0), so this is the total time a client gets
-        self._deadline = threading.Timer(REQUEST_DEADLINE, self._abort)
+        self._limit(REQUEST_DEADLINE)
+
+    def _limit(self, seconds):
+        self._deadline = threading.Timer(seconds, self._abort)
         self._deadline.daemon = True
         self._deadline.start()
 
@@ -920,12 +952,17 @@ class Handler(BaseHTTPRequestHandler):
         if length < 0:                      # read(-1) would read until the client stops
             self.send_error(400)
             return
-        if length > MAX_BODY:
+        film = self.command == "POST" and self.path == FILM_UPLOAD
+        if length > MAX_BODY and not film:
             self.send_error(413)
             return
-        body = self.rfile.read(length) if length and self.command == "POST" else b""
+        if film:                            # nothing of it is read before the login was checked
+            self._deadline.cancel()
+            self._limit(FILM_DEADLINE)
+        body = self.rfile.read(length) if length and self.command == "POST" and not film else b""
         status, headers, data = self.server.app.route(
-            self.command, self.path, self.headers, body, self.client_address[0])
+            self.command, self.path, self.headers, body, self.client_address[0],
+            upload=(self.rfile, length) if film else None)
         self.send_response(status)
         for key, value in headers.items():
             self.send_header(key, value)

@@ -12,12 +12,14 @@
 #   Kyjiw Mule, Tequila Sunrise, Monkey Gland, Margarita: IBA
 #   Gin & Tonic 1:3, Screwdriver and Horny Bull 2:5, Tschunk 4 cl rum to 20 cl mate, Gin and Sin: Difford's,
 #   Virgin Sunrise 180:15, Shirley Temple 5:1
+#   Don Hector: El Diablo (tequila 45, lime 15, cassis 15, ginger beer 90) with grenadine; the display shows a film
+#   for it, see js/film.js of the WebUI
 #   Caipirinha (no cachaca, lime and sugar here), Raspberry Zero and Pi: the first recipe of this machine
 # Margarita, Gin and Sin and Monkey Gland are short drinks: their proportions would give 77 to 106 ml of
 # spirit in 200 ml. They keep the 18, 32 and 27 ml of the long version, sour and grenadine as in the
 # published recipe, orange juice fills it up.
 # From these 200 ml: another 10 % less alcohol in Gin & Tonic, Screwdriver, Tequila Sunrise, Tschunk,
-# Caipirinha and Horny Bull, then 15 % less orange juice, ginger ale (or beer) and mate in every drink.
+# Caipirinha, Horny Bull and Don Hector, then 15 % less orange juice, ginger ale (or beer) and mate in every drink.
 # Nothing makes up for it, so a drink has 172 to 196 ml.
 import webcolors
 
@@ -203,6 +205,33 @@ drink_list = [
             ("ingr", "lemon", 20),
             ("ingr", "gren", 17),
             ("ingr", "vodka", 15)
+        ]
+    }, {
+        "name": "Don Hector",
+        "color": "#FFA000",
+        "recipe": [
+            ("ingr", "tequila", 44),
+            ("ingr", "lime", 18),
+            ("ingr", "gren", 18),
+            ("ingr", "gga", 93)
+        ]
+    }, {
+        "name": "Don Hector",            # without lime
+        "color": "#FFA000",
+        "recipe": [
+            ("ingr", "tequila", 44),
+            ("ingr", "lemon", 18),
+            ("ingr", "gren", 18),
+            ("ingr", "gga", 93)
+        ]
+    }, {
+        "name": "Don Hector",            # without lime and lemon
+        "color": "#FFA000",
+        "recipe": [
+            ("ingr", "tequila", 44),
+            ("ingr", "pine", 36),
+            ("ingr", "gren", 18),
+            ("ingr", "gga", 80)
         ]
     }
 ]

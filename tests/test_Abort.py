@@ -1271,3 +1271,44 @@ def test_bell_strikes_with_a_run_up(rig, hw, monkeypatch, retract, rest):
     hw.ping(3, retract)
     bell, back = (12, 458), (12, 360)
     assert moves == [bell, .3, back, .2, bell, .2, back, .2, bell, .2, (12, rest)]
+
+
+def test_a_stroke_hits_in_time_and_leaves_room_for_the_next(rig, hw, monkeypatch):
+    moves = []
+    monkeypatch.setattr(hw, "_set_pwm", lambda channel, on, off: moves.append(off))
+    monkeypatch.setattr(sys.modules["Hector9000.HectorHardware"], "sleep", lambda s: moves.append(round(s, 2)))
+    hw.strike(.35, 5)
+    hw.strike(5, .21)
+    hw.strike(.21, 0)
+    assert moves == [.05, 458, .3, 360, 4.8, 458, .2, 407, .11, 458, .1, 280]
+
+
+def test_the_bell_follows_the_film_but_never_during_work(server, monkeypatch, capsys):
+    made = []
+    monkeypatch.setattr(server.hector, "strike", lambda wait, following: made.append((round(wait, 1), following)), raising=False)
+    monkeypatch.setattr(server.hector, "finger_rest", lambda: made.append("rest"), raising=False)
+    monkeypatch.setattr(server, "STROKE_REST_S", 0.01)
+    monkeypatch.setattr(server, "next_look", 0.0)
+
+    def order(payload, **kw):
+        server.on_live_message(server.live, None, Msg("bell_stroke", payload, **kw))
+
+    before = server.last_abort
+    order(b'{"in":300,"next":210}')
+    assert server.stroke_tick(False) is True and made == [(.3, .21)] and server.next_look > time.monotonic()
+    assert server.stroke_tick(True) is False and made[1:] == ["rest"]           # the film was skipped
+    assert capsys.readouterr().out == ""
+    order(b'{"in":300,"next":0}', retain=True)
+    for bad in (b"", b"[]", b"3", b'{"in":-5,"next":0}', b'{"in":9000,"next":0}', b'{"in":NaN,"next":0}', b'{"in":1}'):
+        order(bad)
+    assert server.strokes.empty() and server.last_abort == before               # nothing of it is an abort
+    made.clear()
+    order(b'{"in":0,"next":300}')
+    server.working.set()
+    try:
+        assert server.stroke_tick(False) is False and made == []
+    finally:
+        server.working.clear()
+    order(b'{"in":0,"next":300}')
+    time.sleep(server.STROKE_LATE_S + .05)
+    assert server.stroke_tick(False) is False and made == []                    # too late

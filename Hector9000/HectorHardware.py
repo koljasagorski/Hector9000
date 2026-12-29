@@ -113,6 +113,7 @@ class HectorHardware(api.HectorAPI):
         self.fingerChannel = cfg["pca9685"]["fingerchannel"]
         self.fingerPositions = cfg["pca9685"]["fingerpositions"]
         self.fingerWindup = cfg["pca9685"]["fingerwindup"]
+        self.fingerAt = self.fingerPositions[0]     # where strike() left it
         self.lightPin = cfg["pca9685"]["lightpin"]
         self.lightChannel = cfg["pca9685"]["lightpwmchannel"]
         self.lightPositions = cfg["pca9685"]["lightpositions"]
@@ -493,6 +494,24 @@ class HectorHardware(api.HectorAPI):
             self._set_pwm(self.fingerChannel, 0, above)
         else:
             self._set_pwm(self.fingerChannel, 0, self.fingerPositions[0])
+
+    FINGER_STEPS_S = 490        # so fast the servo is taken to be: "fingerwindup" to the bell in 0.2 s, as in ping()
+
+    def strike(self, wait, following):
+        """One stroke that hits the bell in `wait` seconds. following: seconds from there to the next one, 0 = last.
+        The run-up is as long as that time allows, so quick strokes are softer, but none is left out."""
+        bell = self.fingerPositions[2]
+        travel = min(.3, abs(bell - self.fingerAt) / self.FINGER_STEPS_S)
+        sleep(max(0, wait - travel))
+        self._set_pwm(self.fingerChannel, 0, bell)
+        sleep(travel)
+        back = min(bell - self.fingerWindup, int(following / 2 * self.FINGER_STEPS_S))
+        self.fingerAt = bell - back if following else self.fingerPositions[0]
+        self._set_pwm(self.fingerChannel, 0, self.fingerAt)
+
+    def finger_rest(self):
+        self.fingerAt = self.fingerPositions[0]
+        self.finger(0)
 
     def cleanAndExit(self):
         log("Cleaning...")
