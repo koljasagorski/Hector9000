@@ -7,7 +7,7 @@
 #   "Chat", or hector.env) and no extra libraries. See docs/matrix.md.
 #
 #     !hilfe !status !statistik !einkauf !flaschen !karte !fahrplan !zuletzt !fehler !waage    everybody in the room
-#     !defekt !sperren !entsperren !aus !an !glocke !update !neustart !leer !voll !licht      everybody in the room as well; with
+#     !defekt !wichtig !sperren !entsperren !aus !an !glocke !update !neustart !leer !voll !licht      everybody in the room as well; with
 #                                HECTOR_MATRIX_CONTROL=moderators only moderators and admins of the room
 #     !abbrechen !alkohol !flasche sperren/frei !text          only moderators and admins of the room; with
 #                                HECTOR_MATRIX_CONTROL=open everybody
@@ -88,6 +88,7 @@ ARGUMENTS = {
     "flasche entsperren": "bottle_unlock", "flasche": "bottle",
     "bestand": "stock_count", "nachkauf": "stock_buy", "preis": "stock_price",
     "rückgängig": "stock_undo", "rueckgaengig": "stock_undo",
+    "wichtig": "notice", "wartung": "notice", "support level": "notice", "support": "notice",
     "text": "text", "licht": "light", "led": "light",
 }
 PUBLIC = ("help", "status", "stats", "shopping", "bottles", "menu", "talks", "recent", "faults", "scale", "alcohol", "bottle")
@@ -115,6 +116,7 @@ HELP = """Das kann ich:
 Steuern:
 !sperren / !entsperren – keine Bestellungen annehmen / wieder annehmen
 !defekt – „Out of order“ aufs Display und sperren, gern mit Grund: !defekt Pumpe klemmt (zurück mit !entsperren)
+!wichtig 1 – Wartungsseite aufs Display, mit Support Level 1, 2 oder 3; bleibt bis zum Enter am Display (!wichtig aus nimmt sie weg)
 !aus / !an – Display, LEDs und Glocke aus und gesperrt / wieder da
 !leer Rum / !voll Rum – Flasche als leer melden / ist gewechselt
 !licht rot – LEDs für eine Minute färben (!licht zeigt die Farben)
@@ -564,6 +566,34 @@ class MatrixBot:
         self.app.store.add_event(self.clock(), "chat", "text " + text)
         return "Steht %d Minuten lang im Leerlauf unten auf dem Display: %s" % (TEXT_S // 60, text)
 
+    def _notice(self, said):
+        """The page "technical maintenance" covers the display until somebody presses "Enter" there."""
+        word = said.strip().lower().rstrip("!.?")
+        if word.startswith("level "):
+            word = word[6:].strip()
+        if word in ("aus", "weg", "ende", "fertig", "off"):
+            if not self.app.notice:
+                return "Auf dem Display ist gerade keine Wartungsseite."
+            self.app.notice = None
+            self.app.publish(Events.TOPIC_NOTICE, "", True)
+            self.app.store.add_event(self.clock(), "chat", "notice off")
+            return "Die Wartungsseite ist weg, das Display ist wieder frei."
+        if word not in ("", "1", "2", "3"):
+            return "So geht es: !wichtig 1, !wichtig 2 oder !wichtig 3. Zurück mit Enter am Display oder !wichtig aus."
+        level = int(word or 0)
+        event = Events.notice_event(level, self.clock())
+        self.app.notice = Events.clean_notice(json.loads(event))
+        self.app.publish(Events.TOPIC_NOTICE, event, True)
+        self.app.store.add_event(self.clock(), "chat", "notice %d" % level)
+        text = "🛠️ Wartungsseite%s fürs Display: „Das Gerät braucht gerade technische Wartung, ein Techniker ist bereits " \
+               "auf dem Weg.“ Sie bleibt, bis dort jemand Enter drückt, oder bis !wichtig aus." % (
+                   " mit Support Level %d" % level if level else "")
+        if self.app.service == "off":
+            return text + " Das Display ist gerade aus, zu sehen ist sie erst nach !an oder einer Berührung."
+        if self._busy():
+            return text + " Der Drink, den ich gerade mixe, wird vorher noch fertig."
+        return text
+
     def _light(self, said):
         word = said.strip().lower().rstrip("!.?")
         if word in ("aus", "off", "normal"):
@@ -648,6 +678,10 @@ class MatrixBot:
                 lines.append("%s: %s" % (title, ", ".join(sorted(names.get(c, c) for c in codes))))
         if self.app.chat_text:
             lines.append("Text am Display: " + self.app.chat_text[0])
+        if self.app.notice:
+            level = self.app.notice["level"]
+            lines.append("Wartungsseite am Display%s, bis dort jemand Enter drückt (oder !wichtig aus)" % (
+                " mit Support Level %d" % level if level else ""))
         versions = ["%s %s" % (title, str(v["rev"])[:7]) for title, v in (
             (title, (self.app.versions or {}).get(key)) for key, title in (("backend", "Maschine"), ("webui", "Display")))
             if isinstance(v, dict) and v.get("rev")]

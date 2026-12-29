@@ -243,6 +243,7 @@ class StatsApp:
         self.talks = {}                       # last Events.TOPIC_TALKS
         self.answers = {}                     # topic in ANSWERS -> last answer (text), for utils/MatrixBot.py
         self.chat_text = None                 # (text, until) of !text
+        self.notice = None                    # Events.clean_notice() while the display shows "technical maintenance"
         self.setup = WebSetup(self)
         self.film = Film(state_dir)
         self._cup = {"last": float("-inf"), "told": float("-inf"), "missed": 0}
@@ -388,6 +389,8 @@ class StatsApp:
                                        else str(payload))[:MAX_ANSWER]
             elif topic == Events.TOPIC_TALKS:
                 self.talks = Events.parse(payload) or {}
+            elif topic == Events.TOPIC_NOTICE:        # retained too: it outlives a restart of this service
+                self.notice = Events.clean_notice(Events.parse(payload))
             elif topic == Events.TOPIC_STEP and not retained:
                 self.cup_moved(Events.parse(payload), now)
         except Exception as e:

@@ -466,6 +466,31 @@ def test_text_on_the_display_goes_away_again(ask, app):
     assert ask("!text aus", BOSS) == ["Der Text ist weg."] and app.published[-1] == (Events.TOPIC_CHAT_TEXT, "", True)
 
 
+@pytest.mark.parametrize("said,level", [("!wichtig 1", 1), ("!Wichtig 2!", 2), ("!support level 3", 3), ("!support 1", 1),
+                                        ("!wichtig level 2", 2), ("!wichtig", 0)])
+def test_maintenance_page(ask, app, monkeypatch, said, level):
+    monkeypatch.delenv("HECTOR_MATRIX_CONTROL", raising=False)
+    assert "keine Wartungsseite" in ask("!wichtig aus")[0] and app.published == []
+    told = ask(said)[0]
+    assert "technische Wartung" in told and ("Support Level %d" % level in told) == bool(level)
+    topic, payload, retained = app.published[-1]
+    assert (topic, retained, json.loads(payload)["level"]) == (Events.TOPIC_NOTICE, True, level)
+    assert "Wartungsseite" in ask("!status")[0]
+    app.on_mqtt(Events.TOPIC_NOTICE, b"", app.clock())                   # "Enter" on the display
+    assert app.notice is None and "Wartungsseite" not in ask("!status")[0]
+    app.on_mqtt(Events.TOPIC_NOTICE, payload.encode(), app.clock(), True)    # after a restart of the service
+    assert app.notice["level"] == level
+    assert "wieder frei" in ask("!wichtig aus")[0] and app.published[-1] == (Events.TOPIC_NOTICE, "", True)
+
+
+def test_maintenance_page_says_when_it_cannot_be_seen_yet(ask, app):
+    assert "So geht es" in ask("!wichtig 4")[0] and "So geht es" in ask("!wichtig kein Eis")[0] and app.published == []
+    app.recorder.live = {"state": "dosing"}
+    assert "vorher noch fertig" in ask("!wichtig 1")[0]
+    app.service = "off"
+    assert "gerade aus" in ask("!wichtig 1")[0]
+
+
 def test_light(ask, app):
     assert "Farben: rot" in ask("!licht")[0] and "Farben: rot" in ask("!licht kariert")[0] and app.published == []
     assert "eine Minute lang rot" in ask("!licht Rot")[0]

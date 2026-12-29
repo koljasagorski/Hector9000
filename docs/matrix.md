@@ -9,7 +9,7 @@ die Nachrichten nur ins Log. Mit demselben Konto und im selben Raum hört Hector
 | Befehl | Wer | Wirkung |
 |---|---|---|
 | `!hilfe` | alle | Liste der Befehle |
-| `!status` | alle | geöffnet/gesperrt/aus, laufender Drink, fehlende Dienste, Laufzeit, Temperatur, leere und gesperrte Flaschen, Text am Display, Version |
+| `!status` | alle | geöffnet/gesperrt/aus, laufender Drink, fehlende Dienste, Laufzeit, Temperatur, leere und gesperrte Flaschen, Text und Wartungsseite am Display, Version |
 | `!statistik` | alle | Drinks und Liter heute und insgesamt, die beliebtesten |
 | `!einkauf` | alle | Bestand, Verbrauch je Tag, Restbestand am Abend und Einkaufsliste für morgen (siehe [stats.md](stats.md), „Bestand und Einkauf“) |
 | `!flaschen` | alle | geschätzte Füllstände, leere und gesperrte Flaschen |
@@ -19,6 +19,8 @@ die Nachrichten nur ins Log. Mit demselben Konto und im selben Raum hört Hector
 | `!fahrplan` | alle | die nächsten fünf Talks |
 | `!alkohol` | alle | ob Alkohol gerade gesperrt ist |
 | `!sperren` / `!entsperren` | alle | dasselbe wie „Außer Betrieb“ in den Einstellungen am Display |
+| `!wichtig 1`, `!wichtig 2`, `!wichtig 3` (auch `!support level 1`, `!wartung`, ohne Zahl) | alle | Wartungsseite über das ganze Display: „Das Gerät braucht gerade technische Wartung, ein Techniker ist bereits auf dem Weg.“ |
+| `!wichtig aus` | alle | Wartungsseite wieder weg |
 | `!aus` / `!an` | alle | gesperrt, dazu Display schwarz, LEDs dunkel, Glocke stumm / alles zurück |
 | `!glocke`, `!update` | alle | einmal läuten / neue Version suchen und einspielen |
 | `!neustart`, dann `!neustart ja` | alle | Raspberry Pi neu starten, nicht während ein Drink entsteht |
@@ -61,6 +63,11 @@ Statt `!status` geht auch `Hector status`. Der Code steht in `utils/MatrixBot.py
 * **`!defekt`** (auch `!out of order`, mit Grund dahinter, wenn man will) sperrt Hector und schreibt „Out of order“ aufs
   Display. Der Grund steht nur hier im Raum und in der Fehlerliste, nicht auf dem Display. `!entsperren` hebt es auf.
   Schaltet sich Hector selbst ab oder meldet es jemand am Display, schreibt der Bot das einmal in den Raum, ebenso das Ende.
+* **`!wichtig`** legt die Wartungsseite über das Display, mit den Knöpfen „Support Level 1“ bis „3“ und darunter „Enter“.
+  Die Zahl aus dem Chat ist dort schon gewählt; die drei Knöpfe wählen nur und lösen sonst nichts aus. Frei wird das
+  Display erst mit „Enter“ (das darf jeder, der davorsteht) oder mit `!wichtig aus`, nicht von selbst. Ein laufender
+  Drink wird vorher fertig. Der Zustand liegt beim Broker (`Hector9000/event/notice`, retained), `!status` nennt ihn.
+  Es ist keine Sperre im Controller, dafür gibt es `!sperren` und `!defekt`.
 * Was geschrieben wurde, während der Bot weg war, führt er nie aus, ebenso nichts, was älter als zwei Minuten ist.
   Höchstens 10 Befehle pro Minute und Person und 40 im Raum. Er antwortet mit `m.notice`, darauf reagieren andere Bots nicht.
 * Der Bot tritt dem Raum selbst bei und setzt seinen Anzeigenamen auf „Hector9000“.
