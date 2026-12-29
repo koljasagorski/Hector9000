@@ -1052,8 +1052,9 @@ class HectorController:
                 "system", "Uhr stellen fehlgeschlagen", level="warning"))
 
     def on_message(self, client, userdata, msg):
-        if msg.topic.endswith("/progress") or msg.topic == self.TopicPrefix + mqttTopics.APITopics.abort:
-            return  # twice a second: not into the log (SD card). HectorRemote takes care of the abort.
+        if msg.topic.endswith("/progress") or msg.topic in (
+                self.TopicPrefix + mqttTopics.APITopics.abort, self.TopicPrefix + mqttTopics.APITopics.bell_stroke):
+            return  # several a second: not into the log (SD card). HectorRemote takes care of the abort.
         debug("on_message: topic " + str(msg.topic) +
               ", msg: " + str(msg.payload))
         try:

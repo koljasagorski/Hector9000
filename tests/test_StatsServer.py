@@ -5,6 +5,8 @@ import os
 import socket
 import threading
 import time
+import urllib.error
+import urllib.request
 
 import pytest
 
@@ -921,3 +923,50 @@ def test_the_setup_needs_the_password_and_an_abort_needs_a_drink(app):
     assert app.action("abort", {})[0] == 409 and not app.published
     assert app.action("theme", {"theme": "pink"})[0] == 200
     assert app.published == [("Hector9000/LEDStrip/theme", "pink", True)]
+
+
+MP4 = b"\0\0\0\x18ftypisom" + b"x" * 200000
+
+
+def test_the_film_is_kept_here_and_only_the_display_gets_it(tmp_path):
+    a = SS.build_app(type("Args", (), {"demo": False})(), {
+        "HECTOR_STATE_DIR": str(tmp_path), "HECTOR_ADMIN_PASSWORD": "right-password", "HECTOR_EXPECT_PROCESSES": ""})
+    server = SS.LimitedHTTPServer(("127.0.0.1", 0), SS.Handler)
+    server.app = a
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = "http://127.0.0.1:%d" % server.server_address[1]
+    login = {"Authorization": "Basic " + base64.b64encode(b"admin:right-password").decode()}
+
+    def ask(path, data=None, headers=None):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(base + path, data, headers or {}), timeout=5) as r:
+                return r.status, r.headers, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read()
+
+    def send(data, **more):
+        return ask("/api/admin/film", data, dict(login, **{"X-Hector-Admin": "1", "Content-Type": "video/mp4"}, **more))
+
+    try:
+        assert json.loads(ask("/api/film")[2]) == {"size": 0, "version": 0, "offset_ms": 0}
+        assert ask("/film.mp4")[0] == 404
+        assert ask("/api/admin/film", b"small", {"X-Hector-Admin": "1", "Content-Type": "video/mp4"})[0] == 401
+        assert send(b"<html>" * 10)[0] == 400
+        assert send(MP4, Origin="http://evil.example")[0] == 403
+        assert send(MP4)[0] == 200
+        status, headers, data = ask("/film.mp4")
+        assert (status, headers["Content-Type"], data) == (200, "video/mp4", MP4)
+        status, headers, data = ask("/api/film")
+        assert json.loads(data)["size"] == len(MP4) and headers["Access-Control-Allow-Origin"] == "*"
+        assert not list(tmp_path.glob("*.tmp"))
+    finally:
+        server.shutdown()
+        server.server_close()
+    for path in ("/film.mp4", "/api/film"):
+        assert a.route("GET", path, {}, ip="192.168.1.20")[0] == 404
+    assert a.action("film_offset", {"ms": -120})[0] == 200 and a.film.info()["offset_ms"] == -120
+    for bad in (True, "5", 501, None):
+        assert a.action("film_offset", {"ms": bad})[0] == 400
+    assert a.film.save(io.BytesIO(b"\0\0\0\x18ftyp"), 500) and a.film.read() == MP4        # cut off: the old one stays
+    assert a.film.save(io.BytesIO(b""), SS.Film.__init__.__globals__["MAX_BYTES"] + 1)
+    assert a.action("film_delete", {})[0] == 200 and a.film.read() is None
