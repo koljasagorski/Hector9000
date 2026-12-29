@@ -31,6 +31,7 @@ die Nachrichten nur ins Log. Mit demselben Konto und im selben Raum hört Hector
 | `!abbrechen` | Moderatoren | den laufenden Drink stoppen, wie der rote Knopf am Display |
 | `!alkohol aus` / `!alkohol an` | Moderatoren | „Alkohol sperren“ aus den Einstellungen am Display |
 | `!flasche sperren Rum` / `!flasche frei Rum` | Moderatoren | Drinks mit dieser Flasche von der Karte nehmen / zurück, wie das Schloss in den Einstellungen |
+| `!menü` (auch `!menu`, `!menue`, `!einstellungen`) | Moderatoren | Einstellungen am Display sofort öffnen, ohne Kennwort; nur dieses eine Mal. Geht nach einer Minute ohne Berührung wieder zu, sonst zwei Minuten nach der letzten; nicht während eines Drinks oder Updates |
 | `!text Hallo 40C3` / `!text aus` | Moderatoren | zehn Minuten lang im Leerlauf unten auf dem Display |
 
 Statt `!status` geht auch `Hector status`. Der Code steht in `utils/MatrixBot.py` (Thread im Statistikdienst).

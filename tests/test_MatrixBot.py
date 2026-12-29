@@ -369,7 +369,7 @@ def test_german_numbers(value, digits, text):
 
 
 # ------------------------------------------------------------- more commands --
-MODERATED = ["abbrechen", "alkohol aus", "alkohol an", "flasche sperren Rum", "flasche frei Rum", "text Hallo"]
+MODERATED = ["abbrechen", "alkohol aus", "alkohol an", "flasche sperren Rum", "flasche frei Rum", "text Hallo", "menü"]
 
 
 @pytest.mark.parametrize("word", MODERATED)
@@ -439,6 +439,15 @@ def test_alcohol_is_locked_by_the_display(ask, app):
     assert "ist gesperrt" in ask("!alkohol aus", MOD)[0] and "ist gesperrt" in ask("!alkohol")[0]
     assert "ist frei" in ask("!alkohol an", BOSS)[0]
     assert [p[1] for p in app.published] == ["1", "?", "?", "1", "?", "0"]
+
+
+@pytest.mark.parametrize("word", ["menü", "MENÜ!", "menu", "menue", "menu\u0308", "einstellungen"])
+def test_settings_open_without_the_password(ask, app, word):
+    assert "nicht geantwortet" in ask("!" + word, MOD)[0]
+    for answer, text in (("busy", "Drink"), ("update", "Update"), ("open", "Menü ist offen")):
+        app.replies[Events.TOPIC_OPEN_SETTINGS] = answer
+        assert text in ask("!" + word, BOSS)[0]
+    assert app.published == [(Events.TOPIC_OPEN_SETTINGS, "1", False)] * 4
 
 
 def test_text_on_the_display_goes_away_again(ask, app):

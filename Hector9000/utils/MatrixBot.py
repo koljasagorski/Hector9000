@@ -71,7 +71,8 @@ COMMANDS = {
     "update": "update",
     "neustart": "reboot", "reboot": "reboot",
     "neustart ja": "reboot_yes", "reboot ja": "reboot_yes",
-    "karte": "menu", "cocktails": "menu", "drinks": "menu", "menu": "menu",
+    "karte": "menu", "cocktails": "menu", "drinks": "menu",
+    "menü": "settings", "menue": "settings", "menu": "settings", "einstellungen": "settings", "settings": "settings",
     "fahrplan": "talks", "talks": "talks",
     "zuletzt": "recent", "letzte": "recent",
     "fehler": "faults", "errors": "faults",
@@ -91,7 +92,7 @@ ARGUMENTS = {
 }
 PUBLIC = ("help", "status", "stats", "shopping", "bottles", "menu", "talks", "recent", "faults", "scale", "alcohol", "bottle")
 # what stops a guest's drink, takes drinks off the menu or writes on the display: never for everybody by default
-MODERATED = ("abort", "alcohol_off", "alcohol_on", "bottle_lock", "bottle_unlock", "text",
+MODERATED = ("abort", "alcohol_off", "alcohol_on", "bottle_lock", "bottle_unlock", "text", "settings",
              "stock_count", "stock_buy", "stock_price", "stock_undo")
 
 COLORS = {
@@ -121,6 +122,7 @@ Steuern:
 !update – neue Version einspielen, wenn es eine gibt
 !neustart – den Raspberry Pi neu starten
 Nur Moderatoren:
+!menü – Einstellungen am Display öffnen, ohne Kennwort
 !abbrechen – den laufenden Drink stoppen
 !alkohol aus / !alkohol an – keine Drinks mit Alkohol / wieder alle
 !flasche sperren Rum / !flasche frei Rum – Drinks mit dieser Flasche von der Karte nehmen / zurück
@@ -146,7 +148,7 @@ def split(body):
     call = _CALL.match(body.strip())
     if not call:
         return None
-    said = body.strip()[call.end():].split()
+    said = unicodedata.normalize("NFC", body.strip()[call.end():]).split()     # "ü" can be two characters
     words = " ".join(said).lower().rstrip("!.?")
     if not words:
         return None
@@ -538,6 +540,18 @@ class MatrixBot:
 
     def _stock_undo(self, said):
         return self._stock("undo", said)
+
+    def _settings(self, said):
+        """Nobody at the bar can watch the password being typed. The display closes the menu again by itself."""
+        told = self._ask_mqtt(Events.TOPIC_OPEN_SETTINGS, "1")
+        if told == "open":
+            self.app.store.add_event(self.clock(), "chat", "open_settings")
+            return "Das Menü ist offen. Wenn es niemand antippt, geht es nach einer Minute wieder zu."
+        if told == "busy":
+            return "Gerade ist ein Drink auf dem Display. Gleich noch einmal versuchen."
+        if told == "update":
+            return "Gerade wird ein Update eingespielt. Danach noch einmal versuchen."
+        return "Das Display hat nicht geantwortet."
 
     def _text(self, said):
         if said.strip().lower() in ("aus", "weg", "off", "löschen"):
