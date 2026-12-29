@@ -70,7 +70,7 @@ from Hector9000.utils.Schedule import URL as SCHEDULE_URL, Schedule  # noqa: E40
 from Hector9000.utils.StatsRecorder import STALE_DOSE_S, StatsRecorder  # noqa: E402
 from Hector9000.utils.StatsShare import StatsShare, cell  # noqa: E402
 from Hector9000.utils.StatsStore import StatsStore  # noqa: E402
-from Hector9000.utils.Watchdog import Watchdog  # noqa: E402
+from Hector9000.utils.Watchdog import PROCESS_GRACE_S, Watchdog  # noqa: E402
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -85,6 +85,7 @@ CUP_EPISODE_S = 30                      # the step "cup" comes every few seconds
 CUP_MESSAGES_S = 600                    # "the cup was moved" in the chat: once in this time, the rest is counted
 ANSWERS = tuple(t + "/return" for t in (Events.TOPIC_NO_ALCOHOL, Events.TOPIC_SCALE, Events.TOPIC_DRINKS))
 MAX_ANSWER = 100000                     # characters: the list of the drinks is long
+FAULT_MESSAGES_H = 12                   # "out of order" and "back in service" in the chat, per hour
 BOTTLE_MESSAGES_H = 24                  # "is empty" and "is back" in the chat, per hour (12 bottles, both)
 MQTT_CHECK_S = 300          # how often to look at what changes rarely: is the MQTT broker reachable on
                             # the LAN address, which versions are installed, did a service crash
@@ -218,6 +219,9 @@ class StatsApp:
         self.processes = None
         self.synced = None
         self.service = None               # Events.SERVICE_STATES as the controller says, None = not known
+        self.fault = None                 # Events.clean_fault() while Hector is out of order
+        self._fault_told = []             # when the chat was told about that
+        self._opened_by_chat = float("-inf")
         self.mqtt_exposed = None          # None = not checked, [] = only local, [ports] = reachable from the network
         self._mqtt_checked = 0.0
         self.versions = None
@@ -354,8 +358,13 @@ class StatsApp:
                 self._inventory_asked(topic, payload, now)
             return
         if topic == Events.TOPIC_SERVICE:
-            state = (Events.parse(payload) or {}).get("state")
-            self.service = state if state in Events.SERVICE_STATES else None
+            data = Events.parse(payload) or {}
+            self.fault = Events.clean_fault(data.get("fault"))     # first: the bot waits for the state
+            self.service = data.get("state") if data.get("state") in Events.SERVICE_STATES else None
+            try:
+                self.fault_changed(now)
+            except Exception as e:
+                log("fault failed: %r" % e)
         if topic == Events.TOPIC_BOTTLES:
             try:
                 self.bottles_changed(Events.parse(payload))
@@ -446,6 +455,34 @@ class StatsApp:
         if after != told:
             self.store.set_meta("told_empty", json.dumps(sorted(after)))
 
+    def fault_changed(self, now):
+        """"Technician informed": tell the chat once that Hector is out of order, and once that it is back. What
+        was told is stored, as for the bottles. Whoever wrote it in the chat has the answer of the bot."""
+        told = self.store.get_meta("told_fault", "")
+        stamp = str(self.fault["ts"]) if self.fault else ""
+        if stamp == told or self.service is None:
+            return
+        self._fault_told = [t for t in self._fault_told if 0 <= now - t < 3600]
+        quiet = self.fault["by"] == "chat" if self.fault else 0 <= now - self._opened_by_chat < 60
+        if not quiet:
+            if len(self._fault_told) >= FAULT_MESSAGES_H:
+                return
+            if not self.fault:
+                self.notifier.resolve("fault:" + told, "Wieder in Betrieb.", told=True)
+            elif not self.notifier.notify("critical", "%s! %s. Das Display ist gesperrt. Wenn alles wieder geht: "
+                                          "!entsperren oder am Display in den Einstellungen „Gerät entsperren“." % (
+                                              Events.OUT_OF_ORDER, self.fault["reason"].rstrip(".")
+                                              or "Von Hand gemeldet"), key="fault:" + stamp):
+                return
+            self._fault_told.append(now)
+        self.store.set_meta("told_fault", stamp)
+
+    def server_gone(self, now):
+        """The watchdog misses the hardware server: nothing can be poured, whoever orders."""
+        since = self.watchdog.missing_since.get("server")
+        if since is not None and now - since >= PROCESS_GRACE_S and not self.fault:
+            self.publish(Events.TOPIC_SET_FAULT, Events.fault_order("Der Hardware-Dienst läuft nicht", "watchdog"), False)
+
     def cup_moved(self, step, now):
         """Tell the chat that a drink waits because the cup was moved or lifted. Guests do that often:
         once per wait, and at most one message in CUP_MESSAGES_S, which tells how many there were since."""
@@ -505,7 +542,7 @@ class StatsApp:
             "notify_config": self.notify_config(),
             "messages": self.recorder.messages,
             "actions": sorted(list(MQTT_ACTIONS) + [
-                "led_mode", "service", "refill", "set_bottle", "stock", "ack_errors", "test_notification", "set_time",
+                "led_mode", "service", "fault", "refill", "set_bottle", "stock", "ack_errors", "test_notification", "set_time",
                 "save_notify", "reset_notify", "join_matrix"]),
         }
 
@@ -525,8 +562,15 @@ class StatsApp:
             state = str(args.get("state", ""))
             if state not in Events.SERVICE_STATES:
                 return self._json({"ok": False, "error": "unbekannter Zustand"}, 400)
+            if source == "chat" and state == "open":
+                self._opened_by_chat = now
             self.publish(TOPIC_SET_SERVICE, state, False)
             self.store.add_event(now, source, "service " + state)
+            return self._json({"ok": True})
+        if name == "fault":
+            self.publish(Events.TOPIC_SET_FAULT, Events.fault_order(
+                str(args.get("reason") or ""), "chat" if source == "chat" else "display"), False)
+            self.store.add_event(now, source, "fault")
             return self._json({"ok": True})
         if name == "led_mode":
             mode = str(args.get("mode", ""))
@@ -747,7 +791,7 @@ class StatsApp:
         if self.watchdog:
             self.watchdog.check(h, self.processes,
                                 self.store.bottle_levels(now, self.bottle_names()), now)
-
+            self.server_gone(now)
 
     def _new_boot(self, boot_id, now):
         if not boot_id or boot_id == self.store.get_meta("boot_id"):
@@ -896,7 +940,8 @@ def build_app(args, env=None):
         publisher["fn"](topic, payload, retained)
 
     def on_error(level, source, message):
-        if Events.BOTTLE_TIMEOUT not in message:      # StatsApp.bottles_changed() tells that, once per bottle
+        # StatsApp tells these itself: bottles_changed() once per bottle, fault_changed()
+        if Events.BOTTLE_TIMEOUT not in message and not message.startswith(Events.OUT_OF_ORDER + ":"):
             notifier.notify(level, message, key="err:%s:%s" % (source, message), source=source, untrusted=True)
 
     recorder = StatsRecorder(store, on_error=on_error)

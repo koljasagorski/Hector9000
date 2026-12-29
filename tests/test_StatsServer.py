@@ -851,3 +851,62 @@ def test_other_messages_still_reach_the_recorder(app):
     before = app.recorder.messages
     app.on_mqtt("Hector9000/event/ui", b'{"action":"bell"}', app.clock())
     assert app.recorder.messages == before + 1
+
+
+# ----------------------------------------------------------- out of order --
+def service(app, state, **fault):
+    app.on_mqtt(Events.TOPIC_SERVICE, Events.service_event(state, fault or None).encode(), app.clock(), True)
+
+
+def test_the_chat_is_told_once_that_hector_is_out_of_order_and_once_that_it_is_back(app):
+    def said():
+        texts = [i["text"] for i in app.notifier.queue]
+        app.notifier.queue.clear()
+        return texts
+    service(app, "open")
+    assert said() == []
+    service(app, "locked", reason="Tschunk: Waage tot", by="auto", ts=100)
+    texts = said()
+    assert len(texts) == 1 and "Außer Betrieb! Tschunk: Waage tot." in texts[0] and "!entsperren" in texts[0]
+    app._fault_told = []                                    # this service or the broker restarts
+    service(app, "locked", reason="Tschunk: Waage tot", by="auto", ts=100)
+    app.on_mqtt(Events.TOPIC_SERVICE, b"nonsense", app.clock(), True)
+    service(app, "off", reason="Tschunk: Waage tot", by="auto", ts=100)
+    assert said() == []
+    service(app, "open")
+    assert "Wieder in Betrieb" in said()[0]
+    service(app, "locked", reason="", by="display", ts=100)     # the same second: a new one all the same
+    assert "Von Hand gemeldet" in said()[0]
+    for n in range(50):
+        service(app, "open")
+        service(app, "locked", reason="", by="display", ts=200 + n)
+    assert len(said()) <= SS.FAULT_MESSAGES_H
+
+
+def test_a_missing_hardware_server_puts_hector_out_of_order(app, monkeypatch):
+    monkeypatch.setattr(SS.SystemHealth, "running_processes", lambda: {"server": app.up, "led": False})
+    app.expected_processes, app.up = ["server", "led"], False
+    app.watchdog.expected = ["server", "led"]
+    orders = lambda: [json.loads(p) for t, p, _ in app.published if t == Events.TOPIC_SET_FAULT]
+    app.sample_health(1000)
+    assert orders() == []                                   # it may just restart
+    app.sample_health(1061)
+    assert len(orders()) == 1 and orders()[0]["by"] == "watchdog"
+    service(app, "locked", reason="x", by="watchdog", ts=1061)
+    app.sample_health(1122)
+    assert len(orders()) == 1
+    app.up = True
+    service(app, "open")
+    app.sample_health(1183)
+    app.sample_health(1300)
+    assert len(orders()) == 1
+
+
+def test_the_error_entry_of_out_of_order_does_not_reach_the_chat_twice(tmp_path):
+    import argparse
+    app = SS.build_app(argparse.Namespace(demo=True), {"HECTOR_ADMIN_PASSWORD": "x" * 12})
+    app.notifier.backends = [SpyBackend()]
+    for text in (Events.OUT_OF_ORDER + ": x", "etwas anderes"):
+        app.on_mqtt(Events.TOPIC_ERROR, Events.error_event("controller", text, "critical").encode(), app.clock())
+    assert [i["text"] for i in app.notifier.queue if "x" in i["text"][-3:]] == [] and len(app.notifier.queue) == 1
+    assert len([e for e in app.store.recent_errors(100) if e["message"].startswith(Events.OUT_OF_ORDER)]) == 1

@@ -75,6 +75,9 @@ class FakeDB:
     def get_Setting(self, name):
         return "400"
 
+    def save_Setting(self, name, value):
+        pass
+
 
 class Msg:
     def __init__(self, topic, payload):
@@ -144,7 +147,9 @@ def ended(controller, status):
     """Whatever happened: arm in, light off, "end" for the old UI, one dose_done."""
     sent = [t for t, _, _ in controller.client.sent]
     assert [p for t, p, _ in controller.client.sent if t == "Hector9000/doseDrink/progress"][-1] == "end"
-    assert sent[-1] == Events.TOPIC_DOSE_DONE and sent.count(Events.TOPIC_DOSE_DONE) == 1
+    # only "out of order" and what went wrong may come after it
+    assert not set(sent[sent.index(Events.TOPIC_DOSE_DONE) + 1:]) - {Events.TOPIC_SERVICE, Events.TOPIC_ERROR}
+    assert sent.count(Events.TOPIC_DOSE_DONE) == 1
     assert controller.client.events(Events.TOPIC_DOSE_DONE)[0]["status"] == status
     assert controller.hector.calls.count("arm_in") == controller.hector.calls.count("light_off") == 1
     return controller.client.events(Events.TOPIC_STEP)[-1]["status"] == status
@@ -994,3 +999,117 @@ def test_service_state_is_kept_and_stops_orders(controller):
 def test_broken_service_state_locks_nobody_out(controller):
     controller.db.load_Setting = lambda name, default: "nonsense"
     assert controller._load_service() is None
+
+
+# --------------------------------------------------------------- out of order --
+@pytest.fixture
+def stored(controller):
+    saved = {}
+    controller.db.save_Setting = saved.__setitem__
+    controller.db.load_Setting = lambda name, default: saved.get(name, default)
+    return saved
+
+
+class Scale(FakeHector):
+    """glass: what the server says to glass_check (None: no answer), server: answers to drink_start, the last one stays"""
+    def __init__(self, *results, glass="ok", server=(True,), answers=()):
+        super().__init__(results=results, answers=answers)
+        self.glass, self.starts = glass, list(server)
+
+    def glass_check(self):
+        return self.glass
+
+    def drink_start(self):
+        return self.starts.pop(0) if len(self.starts) > 1 else self.starts[0]
+
+
+def told_service(controller):
+    return json.loads([p for t, p, _ in controller.client.sent if t == Events.TOPIC_SERVICE][-1])
+
+
+def set_fault(controller, by="display", **more):
+    controller.on_message(None, None, Msg("Hector9000/set_fault", json.dumps(dict(by=by, **more)).encode()))
+
+
+@pytest.mark.parametrize("hector", [
+    Scale("ok", "offline"), Scale("ok", "error", glass="unknown"), Scale("ok", "error", glass=None), Scale(server=(False,))])
+def test_a_critical_fault_puts_hector_out_of_order(controller, stored, hector):
+    order(controller, hector)
+    fault = told_service(controller)["fault"]
+    assert told_service(controller)["state"] == "locked" and fault["by"] == "auto" and DRINK_DEF["name"] in fault["reason"]
+    errors = controller.client.events(Events.TOPIC_ERROR)
+    assert len(errors) == 1 and errors[0]["level"] == "critical" and errors[0]["message"].startswith(Events.OUT_OF_ORDER + ":")
+    # after a restart still so, and nobody gets a drink
+    assert controller._load_fault() == fault and controller._load_service() == "locked"
+    controller.client.sent.clear()
+    assert [(s["phase"], s["status"]) for s in order(controller, FakeHector())] == [("end", "aborted")]
+    # until somebody opens it
+    controller.on_message(None, None, Msg("Hector9000/set_service", b"open"))
+    assert told_service(controller) == {"state": "open"} and controller._load_fault() is None
+    controller.client.sent.clear()
+    assert order(controller, Scale())[-1]["status"] == "ok" and controller.fault is None
+
+
+@pytest.mark.parametrize("hector", [
+    Scale("timeout"), Scale("timeout", "ok", answers=["go"]), Scale("full"), Scale("aborted"), Scale("jump", answers=["go"]),
+    Scale("jump"), Scale("ok", "error"), Scale("arm", "arm", "arm"), Scale(server=(False, True))])
+def test_everyday_trouble_and_a_single_glitch_do_not(controller, stored, hector):
+    order(controller, hector)
+    assert controller.fault is None and controller.service is None and "fault" not in stored
+    assert all(e["level"] != "critical" for e in controller.client.events(Events.TOPIC_ERROR))
+
+
+@pytest.mark.parametrize("first, second, broken", [
+    ("arm", "arm", True), ("error", "arm", True), ("arm", "ok", False), ("arm", "timeout", False), ("timeout", "arm", False)])
+def test_two_drinks_in_a_row_with_trouble_are_a_fault(controller, stored, first, second, broken):
+    order(controller, Scale(first))
+    order(controller, Scale(second))
+    assert bool(controller.fault) == broken
+
+
+def test_a_good_drink_or_opening_forgets_the_trouble(controller, stored):
+    for between in (lambda: order(controller, Scale()),
+                    lambda: controller.on_message(None, None, Msg("Hector9000/set_service", b"open"))):
+        order(controller, Scale("arm"))
+        between()
+        order(controller, Scale("arm"))
+        assert controller.fault is None
+        order(controller, Scale())
+
+
+@pytest.mark.parametrize("topic", ["cleanMe", "dryMe", "pumpValve"])
+def test_a_server_that_is_cleaning_is_not_broken(controller, stored, topic):
+    controller.hector = Scale()
+    controller.on_message(None, None, Msg("Hector9000/" + topic, b"1"))
+    order(controller, Scale(server=(False,)))
+    assert controller.fault is None and len(controller.client.events(Events.TOPIC_ERROR)) == 1
+    controller.maintenance_until = 0
+    order(controller, Scale(server=(False,)))
+    assert controller.fault
+
+
+def test_out_of_order_by_hand(controller, stored):
+    set_fault(controller, reason="Pumpe  klemmt\n")
+    first = told_service(controller)
+    assert first["state"] == "locked" and first["fault"]["reason"] == "Pumpe klemmt" and first["fault"]["by"] == "display"
+    set_fault(controller, by="chat", reason="noch was")
+    assert told_service(controller) == first
+    for state in ("locked", "off"):                 # both keep it
+        controller.on_message(None, None, Msg("Hector9000/set_service", state.encode()))
+        assert told_service(controller) == {"state": state, "fault": first["fault"]}
+    controller.on_message(None, None, Msg("Hector9000/set_service", b"open"))
+    assert told_service(controller) == {"state": "open"}
+    controller.on_message(None, None, Msg("Hector9000/set_service", b"off"))
+    set_fault(controller, by="watchdog")            # nobody is there: it is told again later
+    assert controller.service == "off" and controller.fault is None
+
+
+@pytest.mark.parametrize("payload", [b"", b"true", b"[]", b"{}", b'{"by": "me"}', b'{"by": ["chat"]}', b"\xff"])
+def test_nonsense_is_no_fault(controller, stored, payload):
+    controller.on_message(None, None, Msg("Hector9000/set_fault", payload))
+    msg = Msg("Hector9000/set_fault", b'{"by": "chat"}')
+    msg.retain = True
+    controller.on_message(None, None, msg)
+    assert controller.fault is None and not stored
+    stored["fault"] = "nonsense"
+    assert controller._load_fault() is None
