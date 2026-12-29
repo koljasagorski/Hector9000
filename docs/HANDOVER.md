@@ -247,7 +247,7 @@ Angeschlossen: 1 Grenadine, 2 Rum, 3 Wodka, 4 Gin, 5 Tequila, 7 Zitronensaft, 8 
 Leer heißt `Code = ''` in `h9k.db`/`Servos`; die Zeile muss bleiben, denn der Listenplatz ist die Ventilnummer. In `conf/drinks.py` darf ein Name mehrfach
 stehen: Es gilt das erste Rezept, dessen Zutaten alle angeschlossen sind. So kommen die Originale (Ginger Beer, Limette, Ananas) von selbst zurück, sobald
 sie wieder angeschlossen sind. Jeder Name behält seine Nummer, auch wenn andere Drinks mit ihrer Flasche von der Karte gehen.
-Ohne Zitronensaft und mit Ananassaft gibt es alle 14 Drinks weiter (`Kyjiw Mule` und `Gin and Sin` haben dafür ein eigenes Rezept).
+Ohne Zitronensaft und mit Ananassaft gibt es alle 20 Drinks weiter (`Kyjiw Mule` und `Gin and Sin` haben dafür ein eigenes Rezept).
 
 ### Film zum „Don Hector" (`bell_stroke`)
 

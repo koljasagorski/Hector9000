@@ -13,9 +13,9 @@ def test_the_connected_bottles_are_the_default():
     assert drinks.available_ingredients == HERE and drinks.available_drinks == drinks.menu(HERE)
 
 
-def test_all_fourteen_drinks_can_be_made_from_what_is_there():
+def test_all_twenty_drinks_can_be_made_from_what_is_there():
     menu = drinks.menu(HERE)
-    assert len(menu) == 14 and len({d["name"] for d in menu}) == 14
+    assert len(menu) == 20 and len({d["name"] for d in menu}) == 20
     assert all(code in HERE for d in menu for code in codes(d))
     by_name = {d["name"]: d for d in menu}
     assert codes(by_name["Kyjiw Mule"]) == ["vodka", "lemon", "gga"]
@@ -58,3 +58,20 @@ def test_the_glass_stays_as_full_with_every_amount_of_alcohol():
     finally:
         drinks.set_alcohol({})
     assert [d["recipe"] for d in drinks.available_drinks] == [d["recipe"] for d in drinks.menu(HERE)]
+
+
+def test_one_empty_bottle_leaves_enough_to_choose_from():
+    """Empty or locked: the bottle stays connected, every drink whose recipe has it is crossed out."""
+    for sour in ("lemon", "pine"):
+        here = [sour if code == "lemon" else code for code in HERE]
+        for empty in filter(None, here):
+            left = [d for d in drinks.menu(here) if empty not in codes(d)]
+            soft = [d["name"] for d in left if not drinks.alcoholic(d)]
+            assert len(left) >= 10 and len(soft) >= 3, (sour, empty, len(left), soft)
+
+
+def test_the_drinks_for_an_empty_bottle_need_neither_grenadine_nor_orange_juice():
+    for sour in ("lemon", "pine"):
+        left = {d["name"] for d in drinks.menu([sour if c == "lemon" else c for c in HERE if c not in ("gren", "oj")])}
+        assert {"Vodka Mate", "Gin Buck", "TNT", "Virgin Mule", "Virgin Tschunk", "Sunny Tonic"} - left <= \
+            ({"Sunny Tonic"} if sour == "lemon" else set())
