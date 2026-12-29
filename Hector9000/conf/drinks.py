@@ -19,6 +19,12 @@
 # From these 200 ml: another 10 % less alcohol in Gin & Tonic, Screwdriver, Tequila Sunrise, Tschunk,
 # Caipirinha and Horny Bull, then 15 % less orange juice, ginger ale (or beer) and mate in every drink.
 # Nothing makes up for it, so a drink has 172 to 196 ml.
+#
+# The last six (Vodka Mate to Sunny Tonic) are there for the day a bottle is empty: none of them needs
+# grenadine, and orange juice only as one of several choices, because most of the others need these two.
+# Three of them are without alcohol. New drinks go to the end of the list, the numbers of the others stay.
+#   Vodka Mate: like Tschunk; Gin Buck, TNT (tequila and tonic): Difford's, longer and weaker; the three without alcohol
+#   and everything with pineapple or orange juice instead of lime are estimated.
 import webcolors
 
 from Hector9000.conf import database as DB
@@ -203,6 +209,145 @@ drink_list = [
             ("ingr", "lemon", 20),
             ("ingr", "gren", 17),
             ("ingr", "vodka", 15)
+        ]
+    }, {
+        "name": "Vodka Mate",
+        "color": "#FFB400",
+        "recipe": [
+            ("ingr", "vodka", 30),
+            ("ingr", "mate", 145)
+        ]
+    }, {
+        "name": "Gin Buck",
+        "color": "#00FFB0",
+        "recipe": [
+            ("ingr", "gin", 41),
+            ("ingr", "lime", 14),
+            ("ingr", "gga", 121)
+        ]
+    }, {
+        "name": "Gin Buck",             # without lime
+        "color": "#00FFB0",
+        "recipe": [
+            ("ingr", "gin", 41),
+            ("ingr", "lemon", 14),
+            ("ingr", "gga", 121)
+        ]
+    }, {
+        "name": "Gin Buck",             # without lime and lemon
+        "color": "#00FFB0",
+        "recipe": [
+            ("ingr", "gin", 41),
+            ("ingr", "pine", 35),
+            ("ingr", "gga", 100)
+        ]
+    }, {
+        "name": "Gin Buck",             # without anything sour
+        "color": "#00FFB0",
+        "recipe": [
+            ("ingr", "gin", 41),
+            ("ingr", "gga", 135)
+        ]
+    }, {
+        "name": "TNT",
+        "color": "#0060FF",
+        "recipe": [
+            ("ingr", "tequila", 41),
+            ("ingr", "lime", 8),
+            ("ingr", "tonic", 147)
+        ]
+    }, {
+        "name": "TNT",                  # without lime
+        "color": "#0060FF",
+        "recipe": [
+            ("ingr", "tequila", 41),
+            ("ingr", "lemon", 8),
+            ("ingr", "tonic", 147)
+        ]
+    }, {
+        "name": "TNT",                  # without lime and lemon
+        "color": "#0060FF",
+        "recipe": [
+            ("ingr", "tequila", 41),
+            ("ingr", "pine", 25),
+            ("ingr", "tonic", 130)
+        ]
+    }, {
+        "name": "TNT",                  # without anything sour
+        "color": "#0060FF",
+        "recipe": [
+            ("ingr", "tequila", 41),
+            ("ingr", "tonic", 155)
+        ]
+    }, {
+        "name": "Virgin Mule",
+        "color": "#A0FF80",
+        "recipe": [
+            ("ingr", "lime", 20),
+            ("ingr", "gga", 155)
+        ]
+    }, {
+        "name": "Virgin Mule",          # without lime
+        "color": "#A0FF80",
+        "recipe": [
+            ("ingr", "lemon", 20),
+            ("ingr", "gga", 155)
+        ]
+    }, {
+        "name": "Virgin Mule",          # without lime and lemon
+        "color": "#A0FF80",
+        "recipe": [
+            ("ingr", "pine", 60),
+            ("ingr", "gga", 115)
+        ]
+    }, {
+        "name": "Virgin Mule",          # without pineapple juice as well
+        "color": "#A0FF80",
+        "recipe": [
+            ("ingr", "oj", 60),
+            ("ingr", "gga", 115)
+        ]
+    }, {
+        "name": "Virgin Tschunk",
+        "color": "#FFE040",
+        "recipe": [
+            ("ingr", "lime", 15),
+            ("ingr", "mate", 160)
+        ]
+    }, {
+        "name": "Virgin Tschunk",       # without lime
+        "color": "#FFE040",
+        "recipe": [
+            ("ingr", "lemon", 15),
+            ("ingr", "mate", 160)
+        ]
+    }, {
+        "name": "Virgin Tschunk",       # without lime and lemon
+        "color": "#FFE040",
+        "recipe": [
+            ("ingr", "oj", 60),
+            ("ingr", "mate", 115)
+        ]
+    }, {
+        "name": "Virgin Tschunk",       # without orange juice as well
+        "color": "#FFE040",
+        "recipe": [
+            ("ingr", "pine", 55),
+            ("ingr", "mate", 120)
+        ]
+    }, {
+        "name": "Sunny Tonic",
+        "color": "#FFA030",
+        "recipe": [
+            ("ingr", "oj", 80),
+            ("ingr", "tonic", 100)
+        ]
+    }, {
+        "name": "Sunny Tonic",          # without orange juice
+        "color": "#FFA030",
+        "recipe": [
+            ("ingr", "pine", 70),
+            ("ingr", "tonic", 110)
         ]
     }
 ]
