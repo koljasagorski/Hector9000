@@ -1154,6 +1154,7 @@ class HectorController:
                 self._do_system_action(msg, HectorSystem.UPDATE)
             elif currentTopic in (self.TopicPrefix + mqttTopics.APITopics.update_state,
                                   self.TopicPrefix + mqttTopics.APITopics.set_no_alcohol,
+                                  self.TopicPrefix + mqttTopics.APITopics.set_flags,
                                   self.TopicPrefix + mqttTopics.APITopics.open_settings):
                 pass        # for the display
             elif currentTopic == self.TopicPrefix + mqttTopics.APITopics.kioskExit:
