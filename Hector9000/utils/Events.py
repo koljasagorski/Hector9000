@@ -46,6 +46,7 @@ TOPIC_GET_INVENTORY = PREFIX + "get_inventory"
 TOPIC_SAVE_INVENTORY = PREFIX + "save_inventory"    # {"code", "kind", "packs", "pack_ml", "price", "ref"} or {"undo": code, "id"}
 # asked by the statistics (chat), answered on /return: by the display, the hardware and the controller
 TOPIC_NO_ALCOHOL = PREFIX + "set_no_alcohol"        # "1", "0" or "?": the display tells "1" or "0"
+TOPIC_OPEN_SETTINGS = PREFIX + "open_settings"      # the display opens its settings once without the password: "open", "busy", "update"
 TOPIC_SCALE = PREFIX + "Hardware/scale_readout"
 TOPIC_DRINKS = PREFIX + "get_drinks"
 TOPIC_ERROR = PREFIX + "event/error"
