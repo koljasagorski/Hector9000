@@ -36,7 +36,7 @@ jobs:
         run: >
           python -m pytest -q
           tests/test_Stats.py tests/test_StatsServer.py tests/test_StatsShare.py tests/test_Inventory.py tests/test_Schedule.py tests/test_Notifier.py tests/test_MatrixBot.py
-          tests/test_NotifySettings.py tests/test_Watchdog.py tests/test_ControllerEvents.py tests/test_Abort.py
+          tests/test_NotifySettings.py tests/test_WebSetup.py tests/test_Watchdog.py tests/test_ControllerEvents.py tests/test_Abort.py
           tests/test_HectorConfig.py tests/test_HectorSystem.py tests/test_DeployLayout.py tests/test_HectorUpdate.py tests/test_hx711.py tests/test_Menu.py tests/test_GlassWatch.py tests/test_CupWatch.py
       - name: Start a local MQTT broker
         run: |

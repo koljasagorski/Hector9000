@@ -370,14 +370,27 @@ def name_taken(name, number=None):
     return name.casefold() in (other.casefold() for other in others)
 
 
-def on_menu():
-    """(number, drink) of everything that can be ordered."""
+hidden = set()              # hidden_key() of the drinks that the team took off the menu
+
+
+def hidden_key(drink):
+    """Own drinks can get another name, the others may get another number with an update."""
+    return drink["id"] if "id" in drink else drink["name"]
+
+
+def possible():
+    """(number, drink) of everything that can be made with the bottles, also what is hidden."""
     return [(_numbers.setdefault(drink["name"], len(_numbers) + 1), drink) for drink in available_drinks] + [
         (drink["id"], drink) for drink in own_drinks if doable(drink, available_ingredients)]
 
 
-def by_number(number):
-    for known, drink in on_menu():
+def on_menu():
+    """(number, drink) of everything that can be ordered."""
+    return [(number, drink) for number, drink in possible() if hidden_key(drink) not in hidden]
+
+
+def by_number(number, among=None):
+    for known, drink in on_menu() if among is None else among:
         if known == number:
             return drink
     raise ValueError("there is no drink number %s" % number)

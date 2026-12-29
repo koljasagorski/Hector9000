@@ -5,8 +5,8 @@
     var h = H.h, REFRESH_MS = 5000;
     var ov = null, tab = "overview";
 
-    var TABS = [["overview", "Übersicht"], ["errors", "Fehler"], ["bottles", "Flaschen"], ["stock", "Bestand & Einkauf"],
-        ["actions", "Aktionen"], ["chat", "Chat"], ["system", "System"], ["history", "Verlauf"]];
+    var TABS = [["overview", "Übersicht"], ["drinks", "Getränke"], ["bottles", "Flaschen"], ["stock", "Bestand & Einkauf"],
+        ["switches", "Einstellungen"], ["actions", "Aktionen"], ["errors", "Fehler"], ["chat", "Chat"], ["system", "System"], ["history", "Verlauf"]];
     var KINDS = { boot: "Start", clean: "Reinigung", dry: "Trocknung", pump_valve: "Auslass gepumpt", valves_open: "Ventile auf", valves_close: "Ventile zu",
         reboot: "Neustart", kiosk_exit: "Kiosk verlassen", doom: "Doom", service: "Dienst", admin: "Admin",
         power_on: "Eingeschaltet", update: "Update", chat: "Chat", display: "Display" };
@@ -24,17 +24,17 @@
     // ------------------------------------------------------------- actions ---
     function run(action, args, done) {
         return H.postAction(action, args).then(function (r) {
-            H.toast(r.ok ? "Erledigt" : (r.error || "Fehlgeschlagen"), !r.ok);
+            H.toast(r.later ? "Gilt nach dem laufenden Drink" : r.ok ? "Erledigt" : (r.error || "Fehlgeschlagen"), !r.ok);
             if (r.ok && (action === "save_notify" || action === "reset_notify")) draft = null;   // show what the server now has
-            load();
             if (done) done(r);
+            return Promise.all([load(), S.load(true)]).then(function () { if (r.ok) render(true); });
         }).catch(function () { H.toast("Keine Verbindung", true); });
     }
 
     // a button that needs a second tap within 4 s
-    function dangerButton(label, action, args, cls) {
+    function dangerButton(label, action, args, cls, disabled, done) {
         var armed = false, timer;
-        var btn = h("button", { class: "btn " + (cls || "danger"), type: "button", text: label });
+        var btn = h("button", { class: "btn " + (cls || "danger"), type: "button", text: label, disabled: disabled });
         btn.addEventListener("click", function () {
             if (!armed) {
                 armed = true;
@@ -45,7 +45,7 @@
             }
             clearTimeout(timer);
             reset();
-            run(action, args);
+            run(action, args, done);
         });
         function reset() { armed = false; btn.textContent = label; btn.classList.remove("armed"); }
         return btn;
@@ -151,8 +151,8 @@
             ]);
         });
         var hints = ov.stats.bottles.filter(function (b) { return b.hint; });
-        return h("div", {}, [h("section", { class: "card" }, [
-            panelHead("Flaschen", "geschätzter Füllstand"),
+        return h("div", {}, [S.positions(), h("section", { class: "card" }, [
+            panelHead("Füllstand", "geschätzt"),
             hints.length ? h("div", { class: "hint", text: "Auffällig beim Zapfen: " + hints.map(function (b) {
                 return b.name + " (Platz " + b.valve + "): " + H.HINTS[b.hint]; }).join(" · ") }) : null,
             rows.length ? h("div", { class: "scroll" }, h("table", { class: "t" }, [
@@ -184,7 +184,7 @@
             size: r.pack_ml ? String(r.pack_ml / 1000).replace(".", ",") : "",
             price: r.cents === null || r.cents === undefined ? "" : (r.cents / 100).toFixed(2).replace(".", ","),
             ref: Date.now() + "-" + Math.random().toString(36).slice(2) };      // the same entry sent twice counts once
-        render();
+        render(true);
         var form = H.$("stock-form");
         if (form) form.scrollIntoView({ block: "center" });
     }
@@ -209,7 +209,7 @@
             !entry.code ? null : h("div", {}, [
                 h("div", { class: "actions", style: "margin-top:12px" }, Object.keys(KIND).map(function (k) {
                     return h("button", { class: "btn small" + (entry.kind === k ? " on" : ""), type: "button", text: k === "price" ? "Nur Preis" : KIND[k],
-                        onclick: function () { entry.kind = k; render(); } });
+                        onclick: function () { entry.kind = k; render(true); } });
                 })),
                 h("p", { class: "note", text: { count: "Alles zusammenzählen, was jetzt da ist, auch die offenen Packungen an der Maschine (halbe zählen: 2,5).",
                     buy: "Kommt zum Bestand dazu.", price: "Gilt ab jetzt für das, was da ist." }[entry.kind] }),
@@ -267,19 +267,17 @@
         return h("div", {}, [
             h("section", { class: "card" }, [panelHead("Maschine", busy ? "gerade wird ein Drink gemacht – Wartung gesperrt" : ""),
                 h("div", { class: "actions" }, [
-                    h("button", { class: "btn", type: "button", disabled: busy, text: "Reinigen", onclick: function () { run("clean"); } }),
-                    h("button", { class: "btn", type: "button", disabled: busy, text: "Trocknen", onclick: function () { run("dry"); } }),
-                    h("button", { class: "btn", type: "button", disabled: busy, text: "Alle Ventile öffnen", onclick: function () { run("open_valves"); } }),
-                    actionButton("Alle Ventile schließen", "close_valves")])]),
+                    dangerButton("Reinigen", "clean", {}, "danger", busy),
+                    dangerButton("Trocknen", "dry", {}, "danger", busy),
+                    dangerButton("Alle Ventile öffnen", "open_valves", {}, "danger", busy),
+                    actionButton("Alle Ventile schließen", "close_valves"), actionButton("Glocke läuten", "bell"),
+                    dangerButton("Drink abbrechen", "abort", {}, "danger", !busy)]),
+                h("p", { class: "note", text: "Reinigen, Trocknen und Ventile öffnen nur, wenn jemand an der Maschine steht: Dabei läuft Flüssigkeit." })]),
             h("section", { class: "card" }, [panelHead("System"),
                 h("div", { class: "actions" }, [
                     dangerButton("Kiosk beenden (Vollbild verlassen)", "kiosk_exit", {}),
-                    dangerButton("Neustart", "reboot", {})]),
+                    dangerButton("Neustart", "reboot", {}), dangerButton("Update einspielen", "update", {})]),
                 h("p", { class: "note", text: "Nach dem Kiosk-Ende lässt sich die Oberfläche am Gerät mit kiosk.sh neu starten. Der Neustart dauert etwa eine Minute." })]),
-            h("section", { class: "card" }, [panelHead("LED-Leiste"),
-                h("div", { class: "actions" }, ["theme", "random", "idle", "off"].map(function (m) {
-                    return actionButton({ theme: "Theme", random: "Zufall", idle: "Ruhe", off: "Aus" }[m], "led_mode", { mode: m });
-                }))]),
             h("section", { class: "card" }, [panelHead("Uhr", "Maschine ↔ dieses Gerät"),
                 h("p", { text: "Abweichung: " + (Math.abs(drift) < 2 ? "keine" : H.dur(Math.abs(drift)) + (drift > 0 ? " (Maschine geht nach)" : " (Maschine geht vor)")) +
                     " · NTP: " + (ov.clock.synced === null ? "unbekannt" : ov.clock.synced ? "synchron" : "nicht synchron") }),
@@ -439,7 +437,9 @@
         ]);
     }
 
-    var VIEWS = { overview: overview, errors: errors, bottles: bottles, stock: stock, actions: actions, chat: chat, system: system, history: history };
+    var S = window.HectorSetup({ run: run, danger: dangerButton, render: function () { render(true); }, refresh: function () { render(); }, head: panelHead,
+        state: function () { return ov; }, visible: function () { return ["drinks", "bottles", "switches"].indexOf(tab) >= 0; } });
+    var VIEWS = { overview: overview, drinks: S.drinks, switches: S.switches, errors: errors, bottles: bottles, stock: stock, actions: actions, chat: chat, system: system, history: history };
 
     function tabs() {
         var nav = H.clear(H.$("tabs")), unacked = ov.errors.filter(function (e) { return !e.acked; }).length;
@@ -449,11 +449,18 @@
         });
     }
 
-    function render() {
+    // wanted: somebody tapped. Otherwise it is the regular refresh, which must not take away what is being
+    // typed, the button below a finger, or one that waits for its second tap.
+    var touched = 0;
+    ["pointerdown", "pointerup", "pointercancel"].forEach(function (e) {
+        document.addEventListener(e, function () { touched = e === "pointerdown" ? Infinity : Date.now(); }, true);
+    });
+    function render(wanted) {
         if (!ov) return;
-        var focused = document.activeElement;
-        if (focused && /^(INPUT|SELECT|TEXTAREA)$/.test(focused.tagName) && H.$("main").contains(focused)) return;   // don't eat typing
-        var main = H.clear(H.$("main"));
+        var focused = document.activeElement, main = H.$("main");
+        var typing = focused && /^(INPUT|SELECT|TEXTAREA)$/.test(focused.tagName) && main.contains(focused);
+        if (!wanted && (typing || Date.now() - touched < 400 || main.querySelector(".armed"))) return;
+        H.clear(main);
         main.appendChild(VIEWS[tab]());
         tabs();
         alerts();
@@ -464,7 +471,7 @@
     }
 
     function load() {
-        return H.getJSON("/api/admin/overview").then(function (data) { ov = data; render(); }).catch(function (e) {
+        return H.getJSON("/api/admin/overview").then(function (data) { var first = !ov; ov = data; render(); if (first) S.load(); }).catch(function (e) {
             if (!ov) H.clear(H.$("main")).appendChild(H.empty("Keine Verbindung oder nicht angemeldet"));
             H.$("live-text").textContent = "keine Verbindung";
         });
@@ -473,7 +480,8 @@
     function route() {
         var wanted = location.hash.replace("#", "");
         tab = VIEWS[wanted] ? wanted : "overview";
-        render();
+        render(true);
+        S.load();
     }
 
     H.themeButton(H.$("theme-btn"));
@@ -481,4 +489,5 @@
     route();
     load();
     setInterval(function () { if (!document.hidden) load(); }, REFRESH_MS);
+    setInterval(function () { if (!document.hidden) S.load(); }, 20000);
 })();
