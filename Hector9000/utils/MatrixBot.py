@@ -6,7 +6,7 @@
 #   A thread of StatsServer.py. It uses the account and the room of the Notifier (admin dashboard, tab
 #   "Chat", or hector.env) and no extra libraries. See docs/matrix.md.
 #
-#     !hilfe !status !statistik !flaschen !karte !fahrplan !zuletzt !fehler !waage    everybody in the room
+#     !hilfe !status !statistik !einkauf !flaschen !karte !fahrplan !zuletzt !fehler !waage    everybody in the room
 #     !sperren !entsperren !aus !an !glocke !update !neustart !leer !voll !licht      everybody in the room as well; with
 #                                HECTOR_MATRIX_CONTROL=moderators only moderators and admins of the room
 #     !abbrechen !alkohol !flasche sperren/frei !text          only moderators and admins of the room; with
@@ -30,7 +30,7 @@ import unicodedata
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
-from Hector9000.utils import Events
+from Hector9000.utils import Events, Inventory
 
 from Hector9000.utils.Notifier import PermanentError, TemporaryError
 
@@ -60,6 +60,7 @@ COMMANDS = {
     "status": "status",
     "statistik": "stats", "statistiken": "stats", "stats": "stats",
     "flaschen": "bottles", "bottles": "bottles",
+    "einkauf": "shopping", "einkaufsliste": "shopping", "bestand": "shopping", "tabelle": "shopping",
     "sperren": "locked", "lock": "locked",
     "entsperren": "open", "unlock": "open",
     "aus": "off", "ausschalten": "off", "off": "off",
@@ -82,11 +83,14 @@ ARGUMENTS = {
     "leer": "bottle_empty", "voll": "bottle_full",
     "flasche sperren": "bottle_lock", "flasche frei": "bottle_unlock", "flasche freigeben": "bottle_unlock",
     "flasche entsperren": "bottle_unlock", "flasche": "bottle",
+    "bestand": "stock_count", "nachkauf": "stock_buy", "preis": "stock_price",
+    "rückgängig": "stock_undo", "rueckgaengig": "stock_undo",
     "text": "text", "licht": "light", "led": "light",
 }
-PUBLIC = ("help", "status", "stats", "bottles", "menu", "talks", "recent", "faults", "scale", "alcohol", "bottle")
+PUBLIC = ("help", "status", "stats", "shopping", "bottles", "menu", "talks", "recent", "faults", "scale", "alcohol", "bottle")
 # what stops a guest's drink, takes drinks off the menu or writes on the display: never for everybody by default
-MODERATED = ("abort", "alcohol_off", "alcohol_on", "bottle_lock", "bottle_unlock", "text")
+MODERATED = ("abort", "alcohol_off", "alcohol_on", "bottle_lock", "bottle_unlock", "text",
+             "stock_count", "stock_buy", "stock_price", "stock_undo")
 
 COLORS = {
     "rot": "#ff0000", "grün": "#00ff00", "gruen": "#00ff00", "blau": "#0000ff", "gelb": "#ffc800",
@@ -99,6 +103,7 @@ HELP = """Das kann ich:
 !status – wie es mir geht
 !statistik – was ich gemixt habe
 !flaschen – was wo hängt und was noch drin ist
+!einkauf – Bestand, Verbrauch je Tag und Einkaufsliste für morgen
 !karte – welche Cocktails es gibt und was gerade nicht geht
 !zuletzt – die letzten Drinks
 !fehler – die letzten Fehler
@@ -116,7 +121,17 @@ Nur Moderatoren:
 !abbrechen – den laufenden Drink stoppen
 !alkohol aus / !alkohol an – keine Drinks mit Alkohol / wieder alle
 !flasche sperren Rum / !flasche frei Rum – Drinks mit dieser Flasche von der Karte nehmen / zurück
+!bestand Rum 4 x 0,7 12,99 – so viel ist jetzt da (Packungen x Liter, Preis je Packung)
+!nachkauf Rum 6 x 0,7 11,49 – kommt zum Bestand dazu
+!preis Rum 0,7 12,99 – nur den Preis eintragen
+!rückgängig Rum – die letzte Eingabe zu dieser Zutat zurücknehmen
 !text Hallo 40C3 – zehn Minuten lang im Leerlauf aufs Display (!text aus nimmt es weg)"""
+
+STOCK_USAGE = {
+    "count": "So geht es: !bestand Rum 4 x 0,7 12,99 (4 Packungen mit 0,7 Litern sind da, je 12,99 €). Angebrochene zählen mit: 4,5 x 0,7",
+    "buy": "So geht es: !nachkauf Rum 6 x 0,7 11,49 (6 Packungen mit 0,7 Litern dazu, je 11,49 €)",
+    "price": "So geht es: !preis Rum 0,7 12,99 (eine Packung mit 0,7 Litern kostet 12,99 €)",
+}
 
 _CALL = re.compile(r"^(?:!\s*|@?hector(?:9000)?(?::[a-z0-9.\-]+(?::\d+)?)?\s*[:,]?\s+)", re.IGNORECASE)
 
@@ -340,7 +355,8 @@ class MatrixBot:
         found = split(content.get("body"))
         if found is None or not self._allowed(sender):
             return
-        self.reply(self.answer(found[0], sender, found[1]))
+        said = self.answer(found[0], sender, found[1])
+        self.reply(*(said if isinstance(said, tuple) else (said,)))
 
     def _allowed(self, sender):
         """Against floods: a limit for everyone, and one for the room."""
@@ -362,6 +378,7 @@ class MatrixBot:
         return may_control(sender, create, self.backend.api("GET", room + "m.room.power_levels"))
 
     def answer(self, command, sender, said=""):
+        """The text, or (text, HTML)"""
         if command == "help":
             return HELP
         if command == "":
@@ -488,6 +505,37 @@ class MatrixBot:
         return ALCOHOL_TEXT.get(self._ask_mqtt(Events.TOPIC_NO_ALCOHOL, "?"),
                                 "Das Display antwortet nicht, ich weiß es gerade nicht.")
 
+    def _stock(self, kind, said):
+        known = self.app.bottle_names()
+        found = Inventory.parse_entry(kind, said) if kind != "undo" else (said, {})
+        if not found:
+            return STOCK_USAGE[kind]
+        code, why = find_bottle(found[0], known)
+        if not code:
+            return why
+        answer = self.app.stock_entry({"undo": code} if kind == "undo" else dict(found[1], code=code), self.clock(), "chat")
+        if not answer["ok"]:
+            return "%s: %s" % (known[code], answer["error"])
+        now = "jetzt %s l" % Inventory.liters(answer["stock_ml"]) if answer["stock_ml"] is not None else "der Bestand fehlt noch"
+        if kind == "undo":
+            return "%s: letzte Eingabe zurückgenommen, %s." % (known[code], now)
+        before = "" if kind != "count" or answer["before_ml"] is None else " (gerechnet waren %s l)" % Inventory.liters(answer["before_ml"])
+        row = next((r for r in self.app.inventory.report(self.clock())["rows"] if r["code"] == code), {})
+        price = "%s € je %s" % (Inventory.euro(row["cents"]), Inventory.size(row["pack_ml"])) if row.get("cents") is not None else "Preis fehlt noch"
+        return "%s: %s%s, %s. Falsch? !rückgängig %s" % (known[code], now, before, price, known[code])
+
+    def _stock_count(self, said):
+        return self._stock("count", said)
+
+    def _stock_buy(self, said):
+        return self._stock("buy", said)
+
+    def _stock_price(self, said):
+        return self._stock("price", said)
+
+    def _stock_undo(self, said):
+        return self._stock("undo", said)
+
     def _text(self, said):
         if said.strip().lower() in ("aus", "weg", "off", "löschen"):
             self.app.show_text(None, self.clock())
@@ -571,9 +619,27 @@ class MatrixBot:
         if s["by_drink"]:
             lines.append("Am beliebtesten: " + ", ".join(
                 "%s (%d)" % (d["name"], d["count"]) for d in s["by_drink"][:3]))
+        lines += self._money()
         if recent["since_last_s"] is not None:
             lines.append("Letzter Drink vor " + duration(recent["since_last_s"]))
         return "\n".join(lines)
+
+    def _money(self):
+        money = self.app.money(self.clock())
+        if not money:
+            return []
+        lines = ["Erwartete Spenden (4 € mit, 2 € ohne Alkohol): heute %s €, insgesamt %s €" % (
+            number(money["income_today_cents"] / 100.0), number(money["income_cents"] / 100.0))]
+        if not money["priced"]:
+            return lines + ["Warenwert: noch keine Einkaufspreise eingetragen"]
+        lines.append("Warenwert: verbraucht heute %s €, insgesamt %s €, auf Lager %s €" % tuple(
+            number(money[k] / 100.0, 2) for k in ("used_today_cents", "used_cents", "stock_cents")))
+        if money["unpriced"]:
+            lines.append("Ohne Preis, nicht mitgerechnet: " + ", ".join(money["unpriced"]))
+        return lines
+
+    def _shopping(self):
+        return Inventory.chat_message(self.app.inventory.report(self.clock()))
 
     def _bottles(self):
         known = self.app.bottle_names()
@@ -646,14 +712,17 @@ class MatrixBot:
             return "Die Waage liefert keinen Wert (wackelt etwas, oder sie ist nicht angeschlossen)."
         return "Die Waage zeigt %s g." % number(grams)
 
-    def reply(self, text):
+    def reply(self, text, markup=None):
         """m.notice: other bots do not answer it. The empty m.mentions keeps names in the text from ringing anybody."""
         self._txn += 1
         path = "rooms/%s/send/m.room.message/hbot-%d-%d" % (
             self._quote(self.backend.room), int(self.clock() * 1000), self._txn)
+        content = {"msgtype": "m.notice", "body": text, "m.mentions": {}}
+        if markup:
+            content.update(format="org.matrix.custom.html", formatted_body=markup)
         for last in (False, True):
             try:
-                self.backend.api("PUT", path, {"msgtype": "m.notice", "body": text, "m.mentions": {}})
+                self.backend.api("PUT", path, content)
                 return
             except TemporaryError as e:
                 if last or (e.retry_after or 0) > 15:

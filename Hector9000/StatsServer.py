@@ -64,6 +64,7 @@ if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 
 from Hector9000.utils import Events, HectorSystem, Notifier, NotifySettings, SystemHealth  # noqa: E402
+from Hector9000.utils.Inventory import Inventory, to_csv  # noqa: E402
 from Hector9000.utils.MatrixBot import MatrixBot  # noqa: E402
 from Hector9000.utils.Schedule import URL as SCHEDULE_URL, Schedule  # noqa: E402
 from Hector9000.utils.StatsRecorder import STALE_DOSE_S, StatsRecorder  # noqa: E402
@@ -203,6 +204,7 @@ class StatsApp:
         self.password = admin_password
         self.health = health or SystemHealth.snapshot
         self.bottle_names = bottle_names or (lambda: {})
+        self.inventory = Inventory(store, self.bottle_names)
         self.backend_dir, self.webui_dir = backend_dir, webui_dir
         self.clock = clock
         self.web_dir = web_dir
@@ -342,9 +344,14 @@ class StatsApp:
             if retained:
                 return
             try:
-                self.publish(Events.TOPIC_GET_STATS + "/return", Events.stats_answer(self.public_stats(now)))
+                self.publish(Events.TOPIC_GET_STATS + "/return", Events.stats_answer(
+                    self.public_stats(now), money=self.money(now)))
             except Exception as e:
                 log("get_stats failed: %r" % e)
+            return
+        if topic in (Events.TOPIC_GET_INVENTORY, Events.TOPIC_SAVE_INVENTORY):
+            if not retained:
+                self._inventory_asked(topic, payload, now)
             return
         if topic == Events.TOPIC_SERVICE:
             state = (Events.parse(payload) or {}).get("state")
@@ -365,6 +372,43 @@ class StatsApp:
         except Exception as e:
             log("%s failed: %r" % (topic, e))
         self.recorder.handle(topic, payload, now, retained)
+
+    def _report(self, now):
+        """The inventory, None if that fails: nothing else may depend on it"""
+        try:
+            return self.inventory.report(now)
+        except Exception as e:
+            log("inventory failed: %r" % e)
+            return None
+
+    def money(self, now):
+        """Worth and expected income, or None"""
+        report = self._report(now)
+        return report and report["money"]
+
+    def _inventory_asked(self, topic, payload, now):
+        """The display wants the table or has a new entry for it."""
+        try:
+            if topic == Events.TOPIC_GET_INVENTORY:
+                answer = self.inventory.report(now)
+            else:
+                data = Events.parse(payload) or {}
+                answer = self.stock_entry(data, now, "display")
+                answer["ref"] = data.get("ref")
+        except Exception as e:
+            log("inventory failed: %r" % e)
+            answer = {"ok": False, "reason": "failed", "error": "Das hat nicht geklappt."}
+        self.publish(topic + "/return", json.dumps(answer, ensure_ascii=False, separators=(",", ":")))
+
+    def stock_entry(self, data, now, source):
+        """An entry for the inventory, or {"undo": code}: the last one of that ingredient is taken back."""
+        if data.get("undo"):
+            answer = self.inventory.undo(data["undo"], now, data.get("id"))
+        else:
+            answer = self.inventory.save(data, now, source)
+        if answer["ok"]:
+            self.store.add_event(now, source, "stock %s %s" % ("undo" if data.get("undo") else data["kind"], answer["code"]))
+        return answer
 
     def bottles_changed(self, data):
         """Tell the chat once that a bottle is empty and once that it is back. What was told is stored:
@@ -454,12 +498,14 @@ class StatsApp:
             "pours": self.store.recent_pours(60),
             "ui": self.store.recent_ui(60),
             "bottles": self.store.bottle_levels(now, known),
+            "inventory": self._report(now),
+            "stock_history": self.inventory.history(),
             "samples": samples,
             "notifier": self.notifier.status(),
             "notify_config": self.notify_config(),
             "messages": self.recorder.messages,
             "actions": sorted(list(MQTT_ACTIONS) + [
-                "led_mode", "service", "refill", "set_bottle", "ack_errors", "test_notification", "set_time",
+                "led_mode", "service", "refill", "set_bottle", "stock", "ack_errors", "test_notification", "set_time",
                 "save_notify", "reset_notify", "join_matrix"]),
         }
 
@@ -507,6 +553,9 @@ class StatsApp:
                 self.store.set_bottle(code, capacity, name_arg and str(name_arg)[:100])
             self.store.add_event(now, source, "%s %s" % (name, code))
             return self._json({"ok": True})
+        if name == "stock":
+            answer = self.stock_entry(args, now, source)
+            return self._json(answer, 200 if answer["ok"] else 400)
         if name == "ack_errors":
             ids = args.get("ids")
             self.store.ack_errors([int(i) for i in ids][:200] if isinstance(ids, list) else None)
@@ -586,6 +635,10 @@ class StatsApp:
         return self._json({"ok": True})
 
     def export_csv(self, table):
+        if table == "inventory":
+            now = self.clock()
+            return self._text(to_csv(self.inventory.report(now), cell), 200, "text/csv; charset=utf-8", {
+                "Content-Disposition": 'attachment; filename="hector-einkauf-%s.csv"' % time.strftime("%Y-%m-%d-%H%M", time.localtime(now))})
         try:
             rows = self.store.export_rows(table)
         except ValueError:

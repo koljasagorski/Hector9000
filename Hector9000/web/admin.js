@@ -5,11 +5,11 @@
     var h = H.h, REFRESH_MS = 5000;
     var ov = null, tab = "overview";
 
-    var TABS = [["overview", "Übersicht"], ["errors", "Fehler"], ["bottles", "Flaschen"],
+    var TABS = [["overview", "Übersicht"], ["errors", "Fehler"], ["bottles", "Flaschen"], ["stock", "Bestand & Einkauf"],
         ["actions", "Aktionen"], ["chat", "Chat"], ["system", "System"], ["history", "Verlauf"]];
     var KINDS = { boot: "Start", clean: "Reinigung", dry: "Trocknung", pump_valve: "Auslass gepumpt", valves_open: "Ventile auf", valves_close: "Ventile zu",
         reboot: "Neustart", kiosk_exit: "Kiosk verlassen", doom: "Doom", service: "Dienst", admin: "Admin",
-        power_on: "Eingeschaltet", update: "Update" };
+        power_on: "Eingeschaltet", update: "Update", chat: "Chat", display: "Display" };
     var TAPS = { start: "Oberfläche gestartet", wake: "jemand kommt", open: "angesehen", back: "zurück", order: "bestellt", abort: "abgebrochen",
         page: "geblättert", lang: "Sprache", theme: "Farbschema", led: "LED-Modus", calm: "ohne Blinken", settings: "Einstellungen",
         denied: "falsches Kennwort", bell: "Glocke",
@@ -170,6 +170,94 @@
                     pill(RESULTS[p.result] || p.result, p.result === "ok" ? "" : p.result === "aborted" ? "warning" : "error")];
             })) : H.empty("Noch keine Zapfungen")
         ])]);
+    }
+
+    // ---------------------------------------------------- stock and shopping ---
+    var KIND = { count: "Ist-Bestand", buy: "Nachkauf", price: "Preis" };
+    var entry = { code: "", kind: "count", packs: "", size: "", price: "", ref: "" };    // unsaved, survives the 5 s refresh
+    function money(cents) { return cents === null || cents === undefined ? "–" : (cents / 100).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + "\u00a0€"; }
+    function liters(ml) { return ml === null || ml === undefined ? "–" : (ml / 1000).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+    function numberOf(text) { text = String(text).trim().replace(",", "."); return /^\d+(\.\d+)?$/.test(text) ? Number(text) : text === "" ? null : NaN; }
+    function choose(code, kind) {
+        var r = ov.inventory.rows.filter(function (x) { return x.code === code; })[0] || {};
+        entry = { code: code, kind: kind || (r.stock_ml === null || r.stock_ml === undefined ? "count" : "buy"), packs: "",
+            size: r.pack_ml ? String(r.pack_ml / 1000).replace(".", ",") : "",
+            price: r.cents === null || r.cents === undefined ? "" : (r.cents / 100).toFixed(2).replace(".", ","),
+            ref: Date.now() + "-" + Math.random().toString(36).slice(2) };      // the same entry sent twice counts once
+        render();
+        var form = H.$("stock-form");
+        if (form) form.scrollIntoView({ block: "center" });
+    }
+    function saveStock() {
+        var packs = numberOf(entry.packs), size = numberOf(entry.size), price = numberOf(entry.price);
+        if ([packs, size, price].some(function (n) { return n !== null && isNaN(n); })) { H.toast("Bitte nur Zahlen eintragen", true); return; }
+        run("stock", { code: entry.code, kind: entry.kind, packs: packs, pack_ml: size === null ? null : Math.round(size * 1000), price: price, ref: entry.ref },
+            function (r) { if (r.ok) entry = { code: "", kind: "count", packs: "", size: "", price: "", ref: "" }; });
+    }
+    function entryField(key, label) {
+        var el = h("input", { type: "text", inputmode: "decimal", value: entry[key], "aria-label": label, autocomplete: "off" });
+        el.addEventListener("input", function () { entry[key] = el.value; });
+        return h("label", { class: "formrow" }, [h("span", { class: "lbl", text: label }), el]);
+    }
+    function stockForm(rows) {
+        var pick = h("select", { class: "wide", "aria-label": "Zutat" }, [h("option", { value: "", text: "Zutat wählen …" })].concat(rows.map(function (r) {
+            return h("option", { value: r.code, selected: r.code === entry.code, text: r.name });
+        })));
+        pick.addEventListener("change", function () { pick.blur(); choose(pick.value); });
+        return h("section", { class: "card", id: "stock-form" }, [panelHead("Eintragen"),
+            pick,
+            !entry.code ? null : h("div", {}, [
+                h("div", { class: "actions", style: "margin-top:12px" }, Object.keys(KIND).map(function (k) {
+                    return h("button", { class: "btn small" + (entry.kind === k ? " on" : ""), type: "button", text: k === "price" ? "Nur Preis" : KIND[k],
+                        onclick: function () { entry.kind = k; render(); } });
+                })),
+                h("p", { class: "note", text: { count: "Alles zusammenzählen, was jetzt da ist, auch die offenen Packungen an der Maschine (halbe zählen: 2,5).",
+                    buy: "Kommt zum Bestand dazu.", price: "Gilt ab jetzt für das, was da ist." }[entry.kind] }),
+                h("div", { class: "grid cols-3" }, [entry.kind === "price" ? null : entryField("packs", "Packungen"),
+                    entryField("size", "Liter je Packung"), entryField("price", "Preis je Packung in €")]),
+                h("div", { class: "actions" }, [h("button", { class: "btn fill", type: "button", text: "Speichern", onclick: saveStock }),
+                    h("button", { class: "btn", type: "button", text: "Verwerfen", onclick: function () { choose(""); } })])])]);
+    }
+    function stock() {
+        var inv = ov.inventory;
+        if (!inv) return H.empty("Der Bestand lässt sich gerade nicht berechnen");
+        var m = inv.money, days = inv.days.map(H.isoDay), rows = inv.rows, last = days.length - 1;
+        var open = rows.filter(function (r) { return r.connected && (r.stock_ml === null || r.cents === null); });
+        var recount = rows.filter(function (r) { return r.recount; });
+        return h("div", {}, [
+            h("div", { class: "tiles" }, [
+                H.tile(money(m.used_cents), "Warenwert verbraucht"), H.tile(money(m.used_today_cents), "Warenwert heute"),
+                H.tile(money(m.stock_cents), "Warenwert auf Lager", "alt"),
+                H.tile(money(m.income_cents), "Erwartete Spenden"), H.tile(money(m.income_today_cents), "Spenden heute"),
+                H.tile(money(inv.shopping_cents), "Einkauf ca.", "alt")]),
+            open.length ? h("div", { class: "hint", text: "Bestand oder Preis fehlt noch: " + open.map(function (r) { return r.name; }).join(", ") }) : null,
+            recount.length ? h("div", { class: "hint bad", text: "Bitte nachzählen, es wurde mehr verbraucht als da war: " + recount.map(function (r) { return r.name; }).join(", ") }) : null,
+            m.unpriced.length ? h("div", { class: "hint", text: "Ohne Preis, im Warenwert nicht enthalten: " + m.unpriced.join(", ") }) : null,
+            stockForm(rows),
+            h("section", { class: "card" }, [panelHead("Einkauf für " + H.isoDay(inv.tomorrow), "Stand " + H.dateTime(inv.at)),
+                rows.length ? H.table(["Zutat", "Einkaufen", "ca.", "Rest (l)", "Bis morgen Abend", ""], rows.map(function (r) {
+                    return [r.name, r.buy_packs ? h("strong", { text: r.buy_packs + " × " + liters(r.pack_ml) + "\u00a0l" }) : "–", r.buy_packs ? money(r.buy_cents) : "–",
+                        liters(r.stock_ml), r.need_ml === null ? "Bestand fehlt" : r.need_ml ? "es fehlen " + liters(r.need_ml) + "\u00a0l" : "reicht",
+                        h("button", { class: "btn small", type: "button", text: "Eintragen", onclick: function () { choose(r.code); } })];
+                })) : H.empty("Noch keine Zutaten bekannt"),
+                h("p", { class: "note", text: "Schätzung: morgen wird so viel verbraucht wie am stärksten der letzten drei Tage, dazu der Rest von heute." })]),
+            h("section", { class: "card" }, [panelHead("Verbrauch und Restbestand", "in Liter, ein Tag geht von 6 bis 6 Uhr"),
+                H.table(["Zutat", "Anfang", "Packung", "Preis"].concat(days.map(function (d) { return "Verbr. " + d; }))
+                    .concat(days.map(function (d, i) { return i === last ? "Rest " + H.dateTime(inv.at) : "Rest " + d + " abends"; }), ["Wert"]), rows.map(function (r) {
+                    return [r.name, r.start_ts ? liters(r.start_ml) + " (" + H.dateTime(r.start_ts) + ")" : "–", r.pack_ml ? liters(r.pack_ml) : "–", money(r.cents)]
+                        .concat(r.used_ml.map(liters), r.evening_ml.map(liters), [money(r.value_cents)]);
+                })),
+                h("p", {}, h("a", { class: "btn", href: "/api/admin/export?table=inventory", text: "Tabelle (CSV)" })),
+                h("p", { class: "note", text: "Gezählt wird, was die Waage beim Mixen misst, auch bei abgebrochenen Drinks. Pumpentest, Reinigen und Verschüttetes misst niemand: " +
+                    "ab und zu nachzählen und als Ist-Bestand eintragen. Warenwert: gleitender Durchschnittspreis. Erwartete Spenden: 4 € je Drink mit, 2 € ohne Alkohol, keine echten Einnahmen." })]),
+            h("section", { class: "card" }, [panelHead("Eingaben", "die letzten 30"),
+                ov.stock_history.length ? H.table(["Zeit", "Zutat", "Was", "Packungen", "Preis", "Woher", ""], ov.stock_history.map(function (e, i, all) {
+                    var newest = !e.undone && !all.slice(0, i).some(function (o) { return o.code === e.code && !o.undone; });
+                    return [H.dateTime(e.ts), e.name, KIND[e.kind] || e.kind, e.packs === null ? "–" : H.num(e.packs, 2) + " × " + liters(e.pack_ml) + " l", money(e.cents),
+                        { admin: "Web", chat: "Chat", display: "Display" }[e.source] || e.source,
+                        e.undone ? pill("zurückgenommen", "muted") : newest ? dangerButton("Rückgängig", "stock", { undo: e.code, id: e.id }, "small danger") : ""];
+                })) : H.empty("Noch nichts eingetragen")])
+        ]);
     }
 
     // -------------------------------------------------------------- actions ---
@@ -351,7 +439,7 @@
         ]);
     }
 
-    var VIEWS = { overview: overview, errors: errors, bottles: bottles, actions: actions, chat: chat, system: system, history: history };
+    var VIEWS = { overview: overview, errors: errors, bottles: bottles, stock: stock, actions: actions, chat: chat, system: system, history: history };
 
     function tabs() {
         var nav = H.clear(H.$("tabs")), unacked = ov.errors.filter(function (e) { return !e.acked; }).length;

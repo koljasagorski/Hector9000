@@ -11,6 +11,7 @@ die Nachrichten nur ins Log. Mit demselben Konto und im selben Raum hört Hector
 | `!hilfe` | alle | Liste der Befehle |
 | `!status` | alle | geöffnet/gesperrt/aus, laufender Drink, fehlende Dienste, Laufzeit, Temperatur, leere und gesperrte Flaschen, Text am Display, Version |
 | `!statistik` | alle | Drinks und Liter heute und insgesamt, die beliebtesten |
+| `!einkauf` | alle | Bestand, Verbrauch je Tag, Restbestand am Abend und Einkaufsliste für morgen (siehe [stats.md](stats.md), „Bestand und Einkauf“) |
 | `!flaschen` | alle | geschätzte Füllstände, leere und gesperrte Flaschen |
 | `!karte` | alle | Cocktails mit und ohne Alkohol, und welche gerade nicht gehen (mit der fehlenden Flasche) |
 | `!zuletzt`, `!fehler` | alle | die letzten fünf Drinks / Fehler mit Uhrzeit |
@@ -23,6 +24,10 @@ die Nachrichten nur ins Log. Mit demselben Konto und im selben Raum hört Hector
 | `!neustart`, dann `!neustart ja` | alle | Raspberry Pi neu starten, nicht während ein Drink entsteht |
 | `!leer Rum` / `!voll Rum` | alle | Flasche als leer melden / ist gewechselt (Füllstand wieder voll) |
 | `!licht rot` / `!licht aus` | alle | LEDs eine Minute lang in einer Farbe (rot, grün, blau, gelb, orange, pink, lila, türkis, weiß); nicht während eines Drinks |
+| `!bestand Rum 4 x 0,7 12,99` | Moderatoren | Ist-Bestand: 4 Packungen zu 0,7 l, je 12,99 € |
+| `!nachkauf Rum 6 x 0,7 11,49` | Moderatoren | kommt zum Bestand dazu |
+| `!preis Rum 0,7 12,99` | Moderatoren | nur den Preis eintragen |
+| `!rückgängig Rum` | Moderatoren | die letzte Eingabe für diese Zutat zurücknehmen |
 | `!abbrechen` | Moderatoren | den laufenden Drink stoppen, wie der rote Knopf am Display |
 | `!alkohol aus` / `!alkohol an` | Moderatoren | „Alkohol sperren“ aus den Einstellungen am Display |
 | `!flasche sperren Rum` / `!flasche frei Rum` | Moderatoren | Drinks mit dieser Flasche von der Karte nehmen / zurück, wie das Schloss in den Einstellungen |
