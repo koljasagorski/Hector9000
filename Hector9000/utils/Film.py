@@ -2,8 +2,8 @@
 ##
 #   Film.py       The film behind the button "Don Hector" on the display (js/film.js of the WebUI)
 #
-#   The file is not in the repository: somebody uploads it on /admin and it stays on this machine, next to
-#   stats.db. Only the display of this machine gets it back, the network does not.
+#   The WebUI brings its own film. Another one can be uploaded on /admin: it stays on this machine, next to
+#   stats.db, and only the display of this machine gets it back, the network does not.
 #
 import json
 import os
@@ -24,7 +24,7 @@ class Film:
         return os.path.join(self.folder, name)
 
     def info(self):
-        """{"size", "version", "offset_ms"}, size 0 = no film"""
+        """{"size", "version", "offset_ms"}, size 0 = none uploaded, the display plays its own"""
         found = {"size": 0, "version": 0, "offset_ms": 0}
         if self.folder is None:
             return found

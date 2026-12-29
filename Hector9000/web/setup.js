@@ -220,12 +220,12 @@ window.HectorSetup = function (ui) {
         var f = ui.state().film || { size: 0, offset_ms: 0 }, ms = f.offset_ms;
         var file = h("input", { type: "file", accept: "video/mp4", "aria-label": "Film als MP4", disabled: sending, onchange: function () { sendFilm(file.files[0]); } });
         function move(by) { return button((by < 0 ? "− " : "+ ") + Math.abs(by) + " ms", function () { ui.run("film_offset", { ms: ms + by }); }, "small", Math.abs(ms + by) > 500); }
-        return h("section", { class: "card" }, [ui.head("Film zum „Don Hector“", f.size ? H.num(f.size / 1e6, 1) + " MB gespeichert" : "noch keiner"),
+        return h("section", { class: "card" }, [ui.head("Film zum „Don Hector“", f.size ? H.num(f.size / 1e6, 1) + " MB gespeichert" : "der mitgelieferte"),
             h("label", { class: "formrow" }, [h("span", { class: "lbl", text: sending ? "Wird übertragen …" : f.size ? "Ersetzen (MP4)" : "Hochladen (MP4)" }), file]),
             h("div", { class: "switch" }, [h("h3", { text: "Glocke zum Film: " + (ms ? Math.abs(ms) + " ms " + (ms < 0 ? "früher" : "später") : "genau wie berechnet") }),
                 h("div", { class: "actions" }, [move(-100), move(-20), move(20), move(100)])]),
-            f.size ? h("div", { class: "actions" }, ui.danger("Film löschen", "film_delete", {}, "small danger")) : null,
-            h("p", { class: "note", text: "Der Film liegt nur auf dieser Maschine. Ohne Film steht „Don Hector“ nicht im Menü. Gemixt wird dabei nichts." })]);
+            f.size ? h("div", { class: "actions" }, ui.danger("Eigenen Film löschen", "film_delete", {}, "small danger")) : null,
+            h("p", { class: "note", text: "Ein eigener Film ersetzt den mitgelieferten und liegt nur auf dieser Maschine. Gemixt wird dabei nichts." })]);
     }
     function switches() {
         var s = sw(), alcohol = s.no_alcohol === null ? null : !s.no_alcohol;

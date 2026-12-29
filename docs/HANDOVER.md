@@ -253,7 +253,7 @@ Ohne Zitronensaft und mit Ananassaft gibt es alle 14 Drinks weiter (`Kyjiw Mule`
 
 „Don Hector" ist kein Drink, nur ein Knopf im Menü der Oberfläche: Das Display spielt einen Film und sagt jeden Glockenschlag kurz vorher an (`Hector9000/bell_stroke`, `{"in", "next"}` in ms, nie retained).
 `HectorServer` nimmt das selbst an und schlägt in einem eigenen Thread, damit der Abbruch frei bleibt; während der Dienst sonst etwas tut, wird nicht geschlagen.
-Der Film liegt **nicht im Repo** (öffentlich, fremdes Material): `/admin` → Einstellungen hochladen, er steht dann als `film.mp4` neben `stats.db` und geht nur an das
+Der Film liegt in der Oberfläche (`media/don-hector.mp4`). Ein anderer lässt sich unter `/admin` → Einstellungen hochladen und ersetzt ihn, er steht dann als `film.mp4` neben `stats.db` und geht nur an das
 Display derselben Maschine. Dort lässt sich die Glocke auch in ms verschieben. `FINGER_STEPS_S` (Tempo des Servos) ist aus `ping()` abgeleitet, nicht gemessen.
 
 ### Wartung: ein Auslass von Hand (`pumpValve`)
